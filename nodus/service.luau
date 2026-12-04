@@ -73,7 +73,10 @@ local function sync(offset)
       feedMore = response.more == true
       if type(response.counts) == "table" then counts = response.counts end
       noctalia.state.set("notes", { items = notes, next = nextPage, counts = counts })
-      connection(response.state, if response.state == "offline" then "Showing saved notes; Nodus is unreachable" else "")
+      local connMessage = ""
+      if response.state == "offline" then connMessage = "Showing saved notes; Nodus is unreachable"
+      elseif response.state == "recovery_required" then connMessage = "Nodus server is in recovery quarantine; writes are paused" end
+      connection(response.state, connMessage)
       if offset == 0 then lastSync = if response.state == "rate_limited" then tick + 30 else tick end
     end
     finish()
@@ -107,8 +110,8 @@ local function afterWrite(sequenceValue, response, err, refreshNoteID)
     state = if response ~= nil then "saved" else "error",
     message = err or "",
   })
+  lastSync = tick - 30
   if response ~= nil then
-    lastSync = tick - 30
     local updatedNoteID = refreshNoteID or response.noteId
     if type(updatedNoteID) == "string" and pending == nil then
       pending = { action = "open", id = updatedNoteID, fresh = true }
@@ -117,22 +120,82 @@ local function afterWrite(sequenceValue, response, err, refreshNoteID)
   finish()
 end
 
-local function create(command)
+local function writeWithDraft(command, subcommand, payload, refreshNoteID)
   busy = true
   local current = command.sequence
   noctalia.state.set("capture", { sequence = current, state = "sending" })
   run({ "draft" }, function(response, err)
     if response == nil then afterWrite(current, nil, err); return end
-    local draft = { kind = command.kind, title = command.title, text = command.text }
-    if command.kind == "checklist" and #command.items > 0 then draft.items = command.items end
-    local data = noctalia.json.encode(draft)
+    local data = noctalia.json.encode(payload)
     if type(response.path) ~= "string" or type(data) ~= "string" or not noctalia.writeFile(response.path, data) then
       afterWrite(current, nil, "Could not save the private draft")
       return
     end
-    run({ "create", response.path }, function(saved, writeError)
-      afterWrite(current, saved, writeError)
+    run({ subcommand, response.path }, function(saved, writeError)
+      afterWrite(current, saved, writeError, refreshNoteID)
     end)
+  end)
+end
+
+local function create(command)
+  local draft = { kind = command.kind, title = command.title, text = command.text }
+  if command.kind == "checklist" and #command.items > 0 then draft.items = command.items end
+  writeWithDraft(command, "create", draft)
+end
+
+local function editNote(command)
+  local draft = { noteId = command.noteId, expectedRevision = command.expectedRevision }
+  if type(command.title) == "string" then draft.title = command.title end
+  if type(command.text) == "string" then draft.text = command.text end
+  writeWithDraft(command, "edit", draft, command.noteId)
+end
+
+local function addItem(command)
+  writeWithDraft(command, "item-add", {
+    noteId = command.noteId,
+    expectedRevision = command.expectedRevision,
+    text = command.text,
+  }, command.noteId)
+end
+
+local function editItem(command)
+  writeWithDraft(command, "item-edit", {
+    noteId = command.noteId,
+    itemId = command.itemId,
+    expectedRevision = command.expectedRevision,
+    text = command.text,
+  }, command.noteId)
+end
+
+local function deleteItem(command)
+  busy = true
+  noctalia.state.set("capture", { sequence = command.sequence, state = "sending" })
+  run({ "item-delete", command.noteId, command.itemId, command.revision }, function(saved, err)
+    afterWrite(command.sequence, saved, err, command.noteId)
+  end)
+end
+
+local function noteFlag(command)
+  busy = true
+  noctalia.state.set("capture", { sequence = command.sequence, state = "sending" })
+  run({ "note-flag", command.noteId, command.revision, command.flag }, function(saved, err)
+    afterWrite(command.sequence, saved, err, command.noteId)
+  end)
+end
+
+local function clearConflict(command)
+  busy = true
+  run({ "clear-conflict" }, function(response, err)
+    if response ~= nil then
+      noctalia.state.set("capture", { sequence = command.sequence, state = "idle", message = "" })
+      lastSync = tick - 30
+      if type(command.noteId) == "string" and pending == nil then
+        pending = { action = "open", id = command.noteId, fresh = true }
+      end
+    else
+      noctalia.state.set("capture", { sequence = command.sequence, state = "error", message = err or "" })
+    end
+    finish()
   end)
 end
 
@@ -179,11 +242,23 @@ dispatch = function(command)
   elseif command.action == "open" and type(command.id) == "string" then detail(command.id, command.fresh == true)
   elseif command.action == "create" and type(command.title) == "string" and type(command.text) == "string"
     and (command.kind == "text" or (command.kind == "checklist" and type(command.items) == "table")) then create(command)
+  elseif command.action == "edit" and type(command.noteId) == "string" and type(command.expectedRevision) == "string"
+    and (type(command.title) == "string" or type(command.text) == "string") then editNote(command)
+  elseif command.action == "item_add" and type(command.noteId) == "string"
+    and type(command.expectedRevision) == "string" and type(command.text) == "string" then addItem(command)
+  elseif command.action == "item_edit" and type(command.noteId) == "string" and type(command.itemId) == "string"
+    and type(command.expectedRevision) == "string" and type(command.text) == "string" then editItem(command)
+  elseif command.action == "item_delete" and type(command.noteId) == "string" and type(command.itemId) == "string"
+    and type(command.revision) == "string" then deleteItem(command)
+  elseif command.action == "note_flag" and type(command.noteId) == "string" and type(command.revision) == "string"
+    and type(command.flag) == "string" then noteFlag(command)
   elseif command.action == "checked" and type(command.noteId) == "string" and type(command.itemId) == "string"
     and type(command.revision) == "string" and type(command.checked) == "boolean" then toggle(command)
   elseif command.action == "retry" then
     busy = true
     run({ "retry" }, function(response, err) afterWrite(command.sequence, response, err) end)
+  elseif command.action == "clear_conflict" then
+    clearConflict(command)
   end
 end
 

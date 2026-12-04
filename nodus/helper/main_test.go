@@ -54,12 +54,14 @@ esac
 		case "/api/v2/notes/note_1":
 			if r.Method == "GET" {
 				fmt.Fprint(w, `{"id":"note_1","kind":"checklist","title":"Packing","state":"live","revision":"8","items":[{"id":"item_1","revision":"8","position":0,"text":"Egg","checked":true,"deleted":false}]}`)
+			} else if len(writeHook) > 0 && validMutationPath(r.Method, r.URL.Path) {
+				writeHook[0](w, r)
 			} else {
 				t.Errorf("unexpected method: %s", r.Method)
 				w.WriteHeader(405)
 			}
 		default:
-			if strings.HasPrefix(r.URL.Path, "/api/v2/notes/note_") && (r.Method == "PUT" || (r.Method == "PATCH" && strings.HasSuffix(r.URL.Path, "/checked"))) {
+			if strings.HasPrefix(r.URL.Path, "/api/v2/notes/note_") && validMutationPath(r.Method, r.URL.Path) {
 				if len(writeHook) > 0 {
 					writeHook[0](w, r)
 					return
@@ -430,5 +432,170 @@ func TestPageAndRevisionBounds(t *testing.T) {
 	}
 	if !strings.HasPrefix(first[0].ID, "note_") {
 		t.Fatal("wrong note")
+	}
+}
+func TestEditNotePreservesRawMarkdownAndOnlySendsChangedFields(t *testing.T) {
+	var sent map[string]any
+	var method, route string
+	p, _ := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		method, route = r.Method, r.URL.Path
+		if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+			t.Error(err)
+		}
+		fmt.Fprint(w, `{"resourceType":"note","resourceId":"note_1","revision":"10"}`)
+	})
+	rawText := "\ufeff# Title\r\n\r\n![img](/api/v2/blobs/blob_1/content)  \r\n"
+	c := cache{Realm: p.Realm, Cursor: "9", Resources: map[string]json.RawMessage{
+		"note:note_1": json.RawMessage(`{"id":"note_1","kind":"text","title":"Old","text":"Old body","state":"live","revision":"9","updated":"2026-01-01T00:00:00Z","attachments":[{"id":"att_1","deleted":false}]}`),
+	}}
+	if err := save("cache.json", c); err != nil {
+		t.Fatal(err)
+	}
+	makeDraft()
+	files, _ := filepath.Glob(filepath.Join(directory, "draft-*"))
+	draftJSON, _ := json.Marshal(map[string]any{"noteId": "note_1", "expectedRevision": "9", "text": rawText})
+	if err := os.WriteFile(files[0], draftJSON, 0600); err != nil {
+		t.Fatal(err)
+	}
+	editNote(files[0])
+	if method != "PATCH" || route != "/api/v2/notes/note_1" {
+		t.Fatalf("wrong edit route: %s %s", method, route)
+	}
+	if sent["expectedRevision"] != "9" || sent["text"] != rawText {
+		t.Fatalf("raw text altered or wrong revision: %+v", sent)
+	}
+	if _, hasTitle := sent["title"]; hasTitle {
+		t.Fatalf("unchanged title should be omitted: %+v", sent)
+	}
+	if _, err := os.Stat(files[0]); !os.IsNotExist(err) {
+		t.Fatalf("edit draft not cleaned up")
+	}
+}
+func TestChecklistItemAddEditDelete(t *testing.T) {
+	type call struct {
+		method, path string
+		body         map[string]any
+	}
+	var calls []call
+	p, _ := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		calls = append(calls, call{r.Method, r.URL.Path, body})
+		fmt.Fprint(w, `{"resourceType":"note","resourceId":"note_1","revision":"11"}`)
+	})
+	c := cache{Realm: p.Realm, Cursor: "10", Resources: map[string]json.RawMessage{
+		"note:note_1": json.RawMessage(`{"id":"note_1","kind":"checklist","title":"Shop","state":"live","revision":"10","items":[{"id":"item_1","revision":"8","position":0,"text":"Milk","checked":false,"deleted":false}]}`),
+	}}
+	if err := save("cache.json", c); err != nil {
+		t.Fatal(err)
+	}
+	makeDraft()
+	files, _ := filepath.Glob(filepath.Join(directory, "draft-*"))
+	_ = os.WriteFile(files[0], []byte(`{"noteId":"note_1","expectedRevision":"10","text":"Bread"}`), 0600)
+	addItem(files[0])
+
+	makeDraft()
+	files, _ = filepath.Glob(filepath.Join(directory, "draft-*"))
+	_ = os.WriteFile(files[0], []byte(`{"noteId":"note_1","itemId":"item_1","expectedRevision":"8","text":"Oat milk"}`), 0600)
+	editItem(files[0])
+
+	deleteItem("note_1", "item_1", "8")
+
+	if len(calls) != 3 {
+		t.Fatalf("expected 3 item calls, got %d", len(calls))
+	}
+	if calls[0].method != "POST" || calls[0].path != "/api/v2/notes/note_1/items" || calls[0].body["expectedRevision"] != "10" || calls[0].body["text"] != "Bread" || !validID(fmt.Sprint(calls[0].body["itemId"])) {
+		t.Fatalf("addItem call: %+v", calls[0])
+	}
+	if calls[1].method != "PATCH" || calls[1].path != "/api/v2/notes/note_1/items/item_1" || calls[1].body["expectedRevision"] != "8" || calls[1].body["text"] != "Oat milk" {
+		t.Fatalf("editItem call: %+v", calls[1])
+	}
+	if calls[2].method != "DELETE" || calls[2].path != "/api/v2/notes/note_1/items/item_1" || calls[2].body["expectedRevision"] != "8" {
+		t.Fatalf("deleteItem call: %+v", calls[2])
+	}
+}
+func TestNoteFlagAndPinnedSummaryOrdering(t *testing.T) {
+	type call struct {
+		method, path string
+		body         map[string]any
+	}
+	var calls []call
+	p, _ := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		calls = append(calls, call{r.Method, r.URL.Path, body})
+		fmt.Fprintf(w, `{"resourceType":"note","resourceId":%q,"revision":"12"}`, mutationNoteID(r.URL.Path))
+	})
+	c := cache{Realm: p.Realm, Cursor: "10", Resources: map[string]json.RawMessage{
+		"note:note_1": json.RawMessage(`{"id":"note_1","kind":"text","title":"Older pinned","state":"live","pinned":true,"revision":"10","updated":"2026-01-01T00:00:00Z","attachments":[{"id":"a1","deleted":false},{"id":"a2","deleted":true}]}`),
+		"note:note_2": json.RawMessage(`{"id":"note_2","kind":"text","title":"Newer","state":"live","pinned":false,"revision":"10","updated":"2026-01-05T00:00:00Z"}`),
+		"note:note_3": json.RawMessage(`{"id":"note_3","kind":"text","title":"Trashed","state":"trash","revision":"10","updated":"2026-01-06T00:00:00Z"}`),
+	}}
+	if err := save("cache.json", c); err != nil {
+		t.Fatal(err)
+	}
+	notes, _, _ := noteSummaries(c, 0)
+	if len(notes) != 3 || notes[0].ID != "note_1" || !notes[0].Pinned || notes[0].Attachments != 1 {
+		t.Fatalf("pinned ordering or attachment count: %+v", notes)
+	}
+	noteFlag("note_1", "10", "pin")
+	noteFlag("note_1", "10", "archive")
+	noteFlag("note_1", "10", "trash")
+	noteFlag("note_3", "10", "restore")
+	if len(calls) != 4 || calls[0].method != "PATCH" || calls[0].body["pinned"] != true || calls[1].body["archived"] != true || calls[2].path != "/api/v2/notes/note_1/trash" || calls[3].path != "/api/v2/notes/note_3/restore" {
+		t.Fatalf("noteFlag calls: %+v", calls)
+	}
+}
+func TestClearConflictOnlyClearsConflictState(t *testing.T) {
+	setup(t)
+	binary := filepath.Join(t.TempDir(), "nodus-test-helper")
+	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %s %v", out, err)
+	}
+	unknown := mutation{State: "unknown", Realm: "realm_a", TokenID: "token_a", DeviceID: "dev_a", RequestID: "req_u", Method: "PATCH", Path: "/api/v2/notes/note_1", Body: []byte(`{"deviceId":"dev_a","requestId":"req_u","expectedRevision":"1","title":"x"}`)}
+	if err := save("mutation.json", unknown); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(binary, "--data-dir", directory, "clear-conflict").CombinedOutput(); err == nil {
+		t.Fatalf("clear-conflict must reject unknown state: %s", out)
+	}
+	if _, ok := journal(); !ok {
+		t.Fatal("unknown journal was cleared")
+	}
+	unknown.State = "conflict"
+	unknown.ConflictID = "conf_1"
+	if err := save("mutation.json", unknown); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(binary, "--data-dir", directory, "clear-conflict").CombinedOutput(); err != nil || !strings.Contains(string(out), `"state":"cleared"`) {
+		t.Fatalf("clear-conflict failed: %s %v", out, err)
+	}
+	if _, ok := journal(); ok {
+		t.Fatal("conflict journal was not cleared")
+	}
+}
+func TestJson4xxRejectionClearsJournal(t *testing.T) {
+	p, _ := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprint(w, `{"error":"Bad Request"}`)
+	})
+	c := cache{Realm: p.Realm, Cursor: "1", Resources: map[string]json.RawMessage{
+		"note:note_1": json.RawMessage(`{"id":"note_1","kind":"text","title":"A","text":"B","state":"live","revision":"1"}`),
+	}}
+	if err := save("cache.json", c); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(t.TempDir(), "nodus-test-helper")
+	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %s %v", out, err)
+	}
+	cmd := exec.Command(binary, "--data-dir", directory, "note-flag", "note_1", "1", "pin")
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "Write rejected (Bad Request)") {
+		t.Fatalf("400 rejection: %s %v", out, err)
+	}
+	if _, ok := journal(); ok {
+		t.Fatal("400 JSON rejection should clear journal")
 	}
 }

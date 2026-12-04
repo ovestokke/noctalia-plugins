@@ -43,15 +43,16 @@ type cache struct {
 	Resources map[string]json.RawMessage `json:"resources"`
 }
 type mutation struct {
-	State     string `json:"state"`
-	Realm     string `json:"realmId"`
-	TokenID   string `json:"tokenId"`
-	DeviceID  string `json:"deviceId"`
-	RequestID string `json:"requestId"`
-	Method    string `json:"method"`
-	Path      string `json:"path"`
-	Body      []byte `json:"body"`
-	Draft     string `json:"draft"`
+	State      string `json:"state"`
+	Realm      string `json:"realmId"`
+	TokenID    string `json:"tokenId"`
+	DeviceID   string `json:"deviceId"`
+	RequestID  string `json:"requestId"`
+	Method     string `json:"method"`
+	Path       string `json:"path"`
+	Body       []byte `json:"body"`
+	Draft      string `json:"draft"`
+	ConflictID string `json:"conflictId,omitempty"`
 }
 type initialItem struct {
 	ID   string `json:"id"`
@@ -65,16 +66,22 @@ type checklistItem struct {
 	Revision string `json:"revision"`
 	Deleted  bool   `json:"deleted"`
 }
+type attachment struct {
+	ID      string `json:"id"`
+	Deleted bool   `json:"deleted"`
+}
 type note struct {
-	ID       string          `json:"id"`
-	Kind     string          `json:"kind"`
-	Title    string          `json:"title"`
-	Text     string          `json:"text"`
-	State    string          `json:"state"`
-	Revision string          `json:"revision"`
-	Archived bool            `json:"archived"`
-	Updated  string          `json:"updated"`
-	Items    []checklistItem `json:"items"`
+	ID          string          `json:"id"`
+	Kind        string          `json:"kind"`
+	Title       string          `json:"title"`
+	Text        string          `json:"text"`
+	State       string          `json:"state"`
+	Revision    string          `json:"revision"`
+	Archived    bool            `json:"archived"`
+	Pinned      bool            `json:"pinned"`
+	Updated     string          `json:"updated"`
+	Items       []checklistItem `json:"items"`
+	Attachments []attachment    `json:"attachments,omitempty"`
 }
 type envelope struct {
 	OK      bool      `json:"ok"`
@@ -95,19 +102,22 @@ type counts struct {
 	Trash   int `json:"trash"`
 }
 type summary struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Preview  string `json:"preview"`
-	Kind     string `json:"kind"`
-	State    string `json:"state"`
-	Archived bool   `json:"archived"`
-	Updated  string `json:"updated"`
-	Checked  int    `json:"checked"`
-	Items    int    `json:"items"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Preview     string `json:"preview"`
+	Kind        string `json:"kind"`
+	State       string `json:"state"`
+	Archived    bool   `json:"archived"`
+	Pinned      bool   `json:"pinned,omitempty"`
+	Updated     string `json:"updated"`
+	Checked     int    `json:"checked"`
+	Items       int    `json:"items"`
+	Attachments int    `json:"attachments,omitempty"`
 }
 type apiError struct {
-	Error string `json:"error"`
-	Code  string `json:"code"`
+	Error      string `json:"error"`
+	Code       string `json:"code"`
+	ConflictID string `json:"conflictId"`
 }
 
 var directory string
@@ -163,14 +173,26 @@ func main() {
 		makeDraft()
 	case "create":
 		create(flag.Arg(1))
+	case "edit":
+		editNote(flag.Arg(1))
+	case "item-add":
+		addItem(flag.Arg(1))
+	case "item-edit":
+		editItem(flag.Arg(1))
+	case "item-delete":
+		deleteItem(flag.Arg(1), flag.Arg(2), flag.Arg(3))
+	case "note-flag":
+		noteFlag(flag.Arg(1), flag.Arg(2), flag.Arg(3))
 	case "checked":
 		setChecked(flag.Arg(1), flag.Arg(2), flag.Arg(3), flag.Arg(4))
 	case "retry":
 		retry()
+	case "clear-conflict":
+		clearConflict()
 	case "status":
 		status()
 	default:
-		die("Use pair ORIGIN, sync OFFSET, detail ID, draft, create PATH, checked NOTE ITEM REVISION true|false, retry or status")
+		die("Use pair ORIGIN, sync OFFSET, detail ID, draft, create PATH, edit PATH, item-add PATH, item-edit PATH, item-delete NOTE ITEM REVISION, note-flag NOTE REVISION ACTION, checked NOTE ITEM REVISION true|false, retry, clear-conflict or status")
 	}
 }
 func result(v envelope) {
@@ -419,6 +441,12 @@ func discover(p profile, credential string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if code == 503 {
+		var api apiError
+		if json.Unmarshal(b, &api) == nil && api.Code == "recovery_required" {
+			return "", errors.New("recovery_required")
+		}
+	}
 	if code != 200 {
 		return "", fmt.Errorf("capabilities HTTP %d", code)
 	}
@@ -525,8 +553,14 @@ func validMutationPath(method, route string) bool {
 		return false
 	}
 	parts := strings.Split(strings.TrimPrefix(route, prefix), "/")
-	if method == "PUT" {
-		return len(parts) == 1 && validID(parts[0])
+	if len(parts) == 1 && validID(parts[0]) {
+		return method == "PUT" || method == "PATCH"
+	}
+	if len(parts) == 2 && validID(parts[0]) {
+		return method == "POST" && (parts[1] == "trash" || parts[1] == "restore" || parts[1] == "items")
+	}
+	if len(parts) == 3 && validID(parts[0]) && parts[1] == "items" && validID(parts[2]) {
+		return method == "PATCH" || method == "DELETE"
 	}
 	return method == "PATCH" && len(parts) == 4 && validID(parts[0]) && parts[1] == "items" && validID(parts[2]) && parts[3] == "checked"
 }
@@ -569,7 +603,14 @@ func noteSummaries(c cache, offset int) ([]summary, bool, counts) {
 			}
 		}
 	}
-	sort.Slice(notes, func(i, j int) bool { return notes[i].Updated > notes[j].Updated })
+	sort.Slice(notes, func(i, j int) bool {
+		pi := notes[i].State == "live" && !notes[i].Archived && notes[i].Pinned
+		pj := notes[j].State == "live" && !notes[j].Archived && notes[j].Pinned
+		if pi != pj {
+			return pi
+		}
+		return notes[i].Updated > notes[j].Updated
+	})
 	if offset > len(notes) {
 		offset = len(notes)
 	}
@@ -618,7 +659,13 @@ func noteSummaries(c cache, offset int) ([]summary, bool, counts) {
 				}
 			}
 		}
-		out = append(out, summary{ID: n.ID, Title: n.Title, Preview: preview, Kind: n.Kind, State: n.State, Archived: n.Archived, Updated: n.Updated, Checked: checked, Items: itemCount})
+		attCount := 0
+		for _, att := range n.Attachments {
+			if !att.Deleted {
+				attCount++
+			}
+		}
+		out = append(out, summary{ID: n.ID, Title: n.Title, Preview: preview, Kind: n.Kind, State: n.State, Archived: n.Archived, Pinned: n.Pinned, Updated: n.Updated, Checked: checked, Items: itemCount, Attachments: attCount})
 	}
 	return out, next, counts
 }
@@ -633,6 +680,9 @@ func syncNotes(offset int) {
 	}
 	if discoveryError != nil {
 		state = "offline"
+		if discoveryError.Error() == "recovery_required" {
+			state = "recovery_required"
+		}
 		if strings.Contains(discoveryError.Error(), "HTTP 401") || strings.Contains(discoveryError.Error(), "HTTP 403") {
 			state = "auth"
 		}
@@ -653,6 +703,12 @@ func syncNotes(offset int) {
 	if err != nil || status != 200 {
 		if state == "connected" {
 			state = "offline"
+		}
+		if status == 503 {
+			var api apiError
+			if json.Unmarshal(b, &api) == nil && api.Code == "recovery_required" {
+				state = "recovery_required"
+			}
 		}
 		if status == 429 {
 			state = "rate_limited"
@@ -790,11 +846,7 @@ func makeDraft() {
 	}
 	result(envelope{OK: true, Path: name})
 }
-func create(draftPath string) {
-	p := loadProfile()
-	if _, ok := journal(); ok {
-		die("Resolve the previous write before creating another note")
-	}
+func readDraft(draftPath string, dst any) {
 	if filepath.Dir(draftPath) != directory || !strings.HasPrefix(filepath.Base(draftPath), "draft-") {
 		die("Invalid private draft path")
 	}
@@ -812,15 +864,22 @@ func create(draftPath string) {
 	if err != nil {
 		die("Cannot read draft")
 	}
+	if json.Unmarshal(b, dst) != nil {
+		die("Invalid note draft")
+	}
+}
+func create(draftPath string) {
+	p := loadProfile()
+	if _, ok := journal(); ok {
+		die("Resolve the previous write before creating another note")
+	}
 	var input struct {
 		Kind  string   `json:"kind"`
 		Title string   `json:"title"`
 		Text  string   `json:"text"`
 		Items []string `json:"items"`
 	}
-	if json.Unmarshal(b, &input) != nil {
-		die("Invalid note draft")
-	}
+	readDraft(draftPath, &input)
 	if input.Kind == "" {
 		input.Kind = "text"
 	} // Existing private drafts predate list creation.
@@ -859,10 +918,284 @@ func create(draftPath string) {
 		}{p.DeviceID, requestID, "checklist", input.Title, items})
 	}
 	m := mutation{State: "prepared", Realm: c.Realm, TokenID: p.TokenID, DeviceID: p.DeviceID, RequestID: requestID, Method: "PUT", Path: "/api/v2/notes/" + noteID, Body: body, Draft: draftPath}
-	if err = save("mutation.json", m); err != nil {
+	if err := save("mutation.json", m); err != nil {
 		die("Could not durably prepare note")
 	}
 	send(p, cred, m)
+}
+func editNote(draftPath string) {
+	p := loadProfile()
+	if _, ok := journal(); ok {
+		die("Resolve the previous write before editing another note")
+	}
+	var input struct {
+		NoteID           string  `json:"noteId"`
+		ExpectedRevision string  `json:"expectedRevision"`
+		Title            *string `json:"title"`
+		Text             *string `json:"text"`
+	}
+	readDraft(draftPath, &input)
+	if !validID(input.NoteID) || !validDecimal(input.ExpectedRevision) || (input.Title == nil && input.Text == nil) {
+		die("Invalid note edit")
+	}
+	c := loadCache(p)
+	var n note
+	if json.Unmarshal(c.Resources["note:"+input.NoteID], &n) != nil || n.ID != input.NoteID || n.State != "live" {
+		die("Live note not found in the local cache")
+	}
+	if !validDecimal(n.Revision) || n.Revision != input.ExpectedRevision {
+		die("Note changed; refresh it before saving")
+	}
+	if n.Kind == "checklist" && input.Text != nil {
+		die("Cannot edit raw text on a checklist note")
+	}
+	cred := getCredential(p)
+	if capabilities(p, cred) != p.Realm {
+		die("Realm changed; write blocked")
+	}
+	requestID := id("req_")
+	payload := map[string]any{
+		"deviceId":         p.DeviceID,
+		"requestId":        requestID,
+		"expectedRevision": input.ExpectedRevision,
+	}
+	if input.Title != nil {
+		payload["title"] = *input.Title
+	}
+	if input.Text != nil {
+		payload["text"] = *input.Text
+	}
+	body, _ := json.Marshal(payload)
+	m := mutation{State: "prepared", Realm: c.Realm, TokenID: p.TokenID, DeviceID: p.DeviceID, RequestID: requestID, Method: "PATCH", Path: "/api/v2/notes/" + input.NoteID, Body: body, Draft: draftPath}
+	if err := save("mutation.json", m); err != nil {
+		die("Could not durably prepare note edit")
+	}
+	send(p, cred, m)
+}
+func addItem(draftPath string) {
+	p := loadProfile()
+	if _, ok := journal(); ok {
+		die("Resolve the previous write before adding an item")
+	}
+	var input struct {
+		NoteID           string `json:"noteId"`
+		ExpectedRevision string `json:"expectedRevision"`
+		Text             string `json:"text"`
+	}
+	readDraft(draftPath, &input)
+	if !validID(input.NoteID) || !validDecimal(input.ExpectedRevision) {
+		die("Invalid checklist item")
+	}
+	c := loadCache(p)
+	var n note
+	if json.Unmarshal(c.Resources["note:"+input.NoteID], &n) != nil || n.ID != input.NoteID || n.Kind != "checklist" || n.State != "live" {
+		die("Live checklist not found in the local cache")
+	}
+	if !validDecimal(n.Revision) || n.Revision != input.ExpectedRevision {
+		die("Checklist changed; refresh it before adding an item")
+	}
+	cred := getCredential(p)
+	if capabilities(p, cred) != p.Realm {
+		die("Realm changed; write blocked")
+	}
+	requestID := id("req_")
+	body, _ := json.Marshal(struct {
+		DeviceID         string `json:"deviceId"`
+		RequestID        string `json:"requestId"`
+		ExpectedRevision string `json:"expectedRevision"`
+		ItemID           string `json:"itemId"`
+		Text             string `json:"text"`
+	}{p.DeviceID, requestID, input.ExpectedRevision, id("item_"), input.Text})
+	m := mutation{State: "prepared", Realm: c.Realm, TokenID: p.TokenID, DeviceID: p.DeviceID, RequestID: requestID, Method: "POST", Path: "/api/v2/notes/" + input.NoteID + "/items", Body: body, Draft: draftPath}
+	if err := save("mutation.json", m); err != nil {
+		die("Could not durably prepare checklist item")
+	}
+	send(p, cred, m)
+}
+func editItem(draftPath string) {
+	p := loadProfile()
+	if _, ok := journal(); ok {
+		die("Resolve the previous write before editing an item")
+	}
+	var input struct {
+		NoteID           string `json:"noteId"`
+		ItemID           string `json:"itemId"`
+		ExpectedRevision string `json:"expectedRevision"`
+		Text             string `json:"text"`
+	}
+	readDraft(draftPath, &input)
+	if !validID(input.NoteID) || !validID(input.ItemID) || !validDecimal(input.ExpectedRevision) {
+		die("Invalid checklist item edit")
+	}
+	c := loadCache(p)
+	var n note
+	if json.Unmarshal(c.Resources["note:"+input.NoteID], &n) != nil || n.ID != input.NoteID || n.Kind != "checklist" || n.State != "live" {
+		die("Live checklist not found in the local cache")
+	}
+	found := false
+	for _, item := range n.Items {
+		if item.ID == input.ItemID && !item.Deleted {
+			if !validDecimal(item.Revision) || item.Revision != input.ExpectedRevision {
+				die("Item changed; refresh the list before trying again")
+			}
+			found = true
+			break
+		}
+	}
+	if !found {
+		die("Checklist item not found")
+	}
+	cred := getCredential(p)
+	if capabilities(p, cred) != p.Realm {
+		die("Realm changed; write blocked")
+	}
+	requestID := id("req_")
+	body, _ := json.Marshal(struct {
+		DeviceID         string `json:"deviceId"`
+		RequestID        string `json:"requestId"`
+		ExpectedRevision string `json:"expectedRevision"`
+		Text             string `json:"text"`
+	}{p.DeviceID, requestID, input.ExpectedRevision, input.Text})
+	m := mutation{State: "prepared", Realm: c.Realm, TokenID: p.TokenID, DeviceID: p.DeviceID, RequestID: requestID, Method: "PATCH", Path: "/api/v2/notes/" + input.NoteID + "/items/" + input.ItemID, Body: body, Draft: draftPath}
+	if err := save("mutation.json", m); err != nil {
+		die("Could not durably prepare checklist item edit")
+	}
+	send(p, cred, m)
+}
+func deleteItem(noteID, itemID, revision string) {
+	if !validID(noteID) || !validID(itemID) || !validDecimal(revision) {
+		die("Invalid checklist item deletion")
+	}
+	p := loadProfile()
+	if _, ok := journal(); ok {
+		die("Resolve the previous write before deleting an item")
+	}
+	c := loadCache(p)
+	var n note
+	if json.Unmarshal(c.Resources["note:"+noteID], &n) != nil || n.ID != noteID || n.Kind != "checklist" || n.State != "live" {
+		die("Live checklist not found in the local cache")
+	}
+	found := false
+	for _, item := range n.Items {
+		if item.ID == itemID && !item.Deleted {
+			if !validDecimal(item.Revision) || item.Revision != revision {
+				die("Item changed; refresh the list before trying again")
+			}
+			found = true
+			break
+		}
+	}
+	if !found {
+		die("Checklist item not found")
+	}
+	cred := getCredential(p)
+	if capabilities(p, cred) != p.Realm {
+		die("Realm changed; write blocked")
+	}
+	requestID := id("req_")
+	body, _ := json.Marshal(struct {
+		DeviceID         string `json:"deviceId"`
+		RequestID        string `json:"requestId"`
+		ExpectedRevision string `json:"expectedRevision"`
+	}{p.DeviceID, requestID, revision})
+	m := mutation{State: "prepared", Realm: c.Realm, TokenID: p.TokenID, DeviceID: p.DeviceID, RequestID: requestID, Method: "DELETE", Path: "/api/v2/notes/" + noteID + "/items/" + itemID, Body: body}
+	if err := save("mutation.json", m); err != nil {
+		die("Could not durably prepare checklist item deletion")
+	}
+	send(p, cred, m)
+}
+func noteFlag(noteID, revision, action string) {
+	if !validID(noteID) || !validDecimal(revision) {
+		die("Invalid note action")
+	}
+	p := loadProfile()
+	if _, ok := journal(); ok {
+		die("Resolve the previous write before updating another note")
+	}
+	c := loadCache(p)
+	var n note
+	if json.Unmarshal(c.Resources["note:"+noteID], &n) != nil || n.ID != noteID {
+		die("Note not found in the local cache")
+	}
+	if !validDecimal(n.Revision) || n.Revision != revision {
+		die("Note changed; refresh it before trying again")
+	}
+	var method, route string
+	requestID := id("req_")
+	var body []byte
+	switch action {
+	case "pin", "unpin":
+		if n.State != "live" {
+			die("Only live notes can be pinned")
+		}
+		method = "PATCH"
+		route = "/api/v2/notes/" + noteID
+		body, _ = json.Marshal(struct {
+			DeviceID         string `json:"deviceId"`
+			RequestID        string `json:"requestId"`
+			ExpectedRevision string `json:"expectedRevision"`
+			Pinned           bool   `json:"pinned"`
+		}{p.DeviceID, requestID, revision, action == "pin"})
+	case "archive", "unarchive":
+		if n.State != "live" {
+			die("Only live notes can be archived")
+		}
+		method = "PATCH"
+		route = "/api/v2/notes/" + noteID
+		body, _ = json.Marshal(struct {
+			DeviceID         string `json:"deviceId"`
+			RequestID        string `json:"requestId"`
+			ExpectedRevision string `json:"expectedRevision"`
+			Archived         bool   `json:"archived"`
+		}{p.DeviceID, requestID, revision, action == "archive"})
+	case "trash":
+		if n.State != "live" {
+			die("Only live notes can be trashed")
+		}
+		method = "POST"
+		route = "/api/v2/notes/" + noteID + "/trash"
+		body, _ = json.Marshal(struct {
+			DeviceID         string `json:"deviceId"`
+			RequestID        string `json:"requestId"`
+			ExpectedRevision string `json:"expectedRevision"`
+		}{p.DeviceID, requestID, revision})
+	case "restore":
+		if n.State != "trash" {
+			die("Only trashed notes can be restored")
+		}
+		method = "POST"
+		route = "/api/v2/notes/" + noteID + "/restore"
+		body, _ = json.Marshal(struct {
+			DeviceID         string `json:"deviceId"`
+			RequestID        string `json:"requestId"`
+			ExpectedRevision string `json:"expectedRevision"`
+		}{p.DeviceID, requestID, revision})
+	default:
+		die("Unknown note action")
+	}
+	cred := getCredential(p)
+	if capabilities(p, cred) != p.Realm {
+		die("Realm changed; write blocked")
+	}
+	m := mutation{State: "prepared", Realm: c.Realm, TokenID: p.TokenID, DeviceID: p.DeviceID, RequestID: requestID, Method: method, Path: route, Body: body}
+	if err := save("mutation.json", m); err != nil {
+		die("Could not durably prepare note action")
+	}
+	send(p, cred, m)
+}
+func clearConflict() {
+	loadProfile()
+	m, ok := journal()
+	if !ok || m.State != "conflict" {
+		die("No conflict to dismiss")
+	}
+	if err := remove("mutation.json"); err != nil {
+		die("Could not clear local conflict state")
+	}
+	if m.Draft != "" {
+		_ = os.Remove(m.Draft)
+	}
+	result(envelope{OK: true, State: "cleared"})
 }
 func setChecked(noteID, itemID, revision, value string) {
 	if !validID(noteID) || !validID(itemID) || !validDecimal(revision) || (value != "true" && value != "false") {
@@ -947,7 +1280,7 @@ func send(p profile, cred string, m mutation) {
 				_ = os.Remove(m.Draft)
 			}
 			saved := envelope{OK: true, State: "saved"}
-			if m.Method == "PATCH" {
+			if m.Method != "PUT" {
 				saved.NoteID = mutationNoteID(m.Path)
 			}
 			result(saved)
@@ -955,6 +1288,10 @@ func send(p profile, cred string, m mutation) {
 		}
 	}
 	if code == 409 {
+		var api apiError
+		if json.Unmarshal(b, &api) == nil && validID(api.ConflictID) {
+			m.ConflictID = api.ConflictID
+		}
 		m.State = "conflict"
 		if save("mutation.json", m) != nil {
 			die("Conflict; could not persist evidence")
@@ -963,11 +1300,18 @@ func send(p profile, cred string, m mutation) {
 	}
 	if code == 400 || code == 401 || code == 403 || code == 404 || code == 405 || code == 413 || code == 415 {
 		var api apiError
-		if json.Unmarshal(b, &api) == nil && api.Code != "" {
+		if json.Unmarshal(b, &api) == nil && (api.Code != "" || api.Error != "") {
 			if remove("mutation.json") != nil {
 				die("Write rejected; journal cleanup failed")
 			}
-			die("Write rejected (" + api.Code + "); local draft retained if this was a new note")
+			if m.Draft != "" {
+				_ = os.Remove(m.Draft)
+			}
+			reason := api.Code
+			if reason == "" {
+				reason = api.Error
+			}
+			die("Write rejected (" + reason + "); local draft retained")
 		}
 	}
 	m.State = "unknown"

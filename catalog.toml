@@ -14,11 +14,11 @@ dependencies = []
 [[plugin]]
 id = "ovestokke/nodus"
 name = "Nodus"
-version = "0.2.3"
+version = "0.3.0"
 author = "ovestokke"
 license = "MIT"
 icon = "notes"
-description = "Read and capture Nodus notes from Noctalia."
+description = "Quick notes, checklists, and simple editing for Nodus from Noctalia."
 deprecated = false
 plugin_api = 24
 tags = ["bar", "panel", "productivity", "service"]

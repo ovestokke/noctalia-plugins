@@ -1,13 +1,13 @@
 id = "ovestokke/nodus"
 name = "Nodus"
-version = "0.2.3"
+version = "0.3.0"
 plugin_api = 24
 author = "ovestokke"
 license = "MIT"
 dependencies = []
 tags = ["bar", "panel", "productivity", "service"]
 icon = "notes"
-description = "Read and capture Nodus notes from Noctalia."
+description = "Quick notes, checklists, and simple editing for Nodus from Noctalia."
 
 [[setting]]
 key = "instance_url"

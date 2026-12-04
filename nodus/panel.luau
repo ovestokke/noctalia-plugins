@@ -19,7 +19,19 @@ local listTitleDraft = ""
 local listDraftItems = { { key = 1, text = "" } }
 local listRowKey = 1
 local draftKey = 0
+local editingNote = false
+local editTitleDraft = ""
+local editTextDraft = ""
+local editDiscardConfirm = false
+local editKey = 0
+local newItemDraft = ""
+local newItemKey = 0
+local editItemDrafts = {}
+local trashConfirm = false
 local pendingSequence = nil
+local pendingAction = nil
+local pendingFlag = nil
+local pendingEditItemID = nil
 local pendingCreateKind = nil
 local pendingToggleItemID = nil
 local pendingToggleTarget = nil
@@ -27,6 +39,17 @@ local sequence = 0
 local isOpen = false
 local hoveredID = nil
 local render
+
+local function resetDetailEdit()
+  editingNote = false
+  editTitleDraft = ""
+  editTextDraft = ""
+  editDiscardConfirm = false
+  editItemDrafts = {}
+  newItemDraft = ""
+  newItemKey += 1
+  trashConfirm = false
+end
 
 local function command(action, extra)
   sequence += 1
@@ -44,6 +67,7 @@ local function statusText()
   if connection.state == "auth" then return noctalia.tr("status.auth") end
   if connection.state == "unknown" or connection.state == "sending" then return noctalia.tr("status.unknown") end
   if connection.state == "conflict" then return noctalia.tr("status.conflict") end
+  if connection.state == "recovery_required" then return noctalia.tr("status.recovery_required") end
   if connection.state == "loading" then return noctalia.tr("status.loading") end
   if connection.state == "unpaired" then return noctalia.tr("status.unpaired") end
   if connection.state == "pairing" then return noctalia.tr("status.pairing") end
@@ -101,6 +125,7 @@ local function saveNote()
     if titleDraft == "" and textDraft == "" then return end
     title, text = titleDraft, textDraft
   end
+  pendingAction = "create"
   pendingCreateKind = composerKind
   pendingSequence = command("create", { kind = composerKind, title = title, text = text, items = items })
   capture = { state = "sending", sequence = pendingSequence }
@@ -278,12 +303,14 @@ local function noteRow(n)
       elseif hoveredID == n.id then hoveredID = nil; render() end
     end,
     onClick = function()
-      selected = nil; selectedID = n.id; detailError = ""
+      selected = nil; selectedID = n.id; detailError = ""; resetDetailEdit()
       command("open", { id = n.id }); render()
     end }, {
-    ui.row({ gap = 10, align = "center" }, {
+    ui.row({ gap = 6, align = "center" }, {
+      ui.glyph({ visible = n.pinned == true and n.state == "live" and n.archived ~= true, name = "pin", size = 13, color = "primary" }),
       ui.label({ text = noteTitle(n), fontSize = 14, fontWeight = "semibold",
         color = "on_surface", maxLines = 1, flexGrow = 1 }),
+      ui.glyph({ visible = (n.attachments or 0) > 0, name = "paperclip", size = 12, color = "on_surface_variant" }),
       ui.label({ text = dateLabel(n.updated), fontSize = 11, color = "on_surface_variant" }),
     }),
     ui.row({ gap = 7, align = "center" }, {
@@ -362,12 +389,131 @@ local function markChecked(item)
   if connection.state ~= "connected" or capture.state == "sending" or pendingToggleItemID ~= nil
     or selected == nil or selected.state ~= "live" or type(item.id) ~= "string"
     or type(item.revision) ~= "string" then return end
+  pendingAction = "toggle"
   pendingToggleItemID = item.id
   pendingToggleTarget = not item.checked
   pendingSequence = command("checked", { noteId = selectedID, itemId = item.id,
     revision = item.revision, checked = pendingToggleTarget })
   capture = { state = "sending", sequence = pendingSequence }
   render()
+end
+
+local function startEditNote()
+  if selected == nil or selected.id ~= selectedID or selected.state ~= "live" then return end
+  editingNote = true
+  editTitleDraft = selected.title or ""
+  editTextDraft = selected.text or ""
+  editDiscardConfirm = false
+  editItemDrafts = {}
+  trashConfirm = false
+  editKey += 1
+  render()
+end
+
+local function cancelEditNote()
+  if selected ~= nil and selected.kind == "text" then
+    local changed = editTitleDraft ~= (selected.title or "") or editTextDraft ~= (selected.text or "")
+    if changed and not editDiscardConfirm then
+      editDiscardConfirm = true
+      render()
+      return
+    end
+  end
+  editingNote = false
+  editDiscardConfirm = false
+  editItemDrafts = {}
+  render()
+end
+
+local function saveEditedNote()
+  if connection.state ~= "connected" or capture.state == "sending"
+    or selected == nil or selected.id ~= selectedID or selected.state ~= "live"
+    or type(selected.revision) ~= "string" then return end
+  local payload = { noteId = selected.id, expectedRevision = selected.revision }
+  local changed = false
+  if editTitleDraft ~= (selected.title or "") then
+    payload.title = editTitleDraft
+    changed = true
+  end
+  if selected.kind == "text" and editTextDraft ~= (selected.text or "") then
+    payload.text = editTextDraft
+    changed = true
+  end
+  if not changed then return end
+  pendingAction = "edit"
+  pendingSequence = command("edit", payload)
+  capture = { state = "sending", sequence = pendingSequence }
+  render()
+end
+
+local function addChecklistItem()
+  if connection.state ~= "connected" or capture.state == "sending"
+    or selected == nil or selected.id ~= selectedID or selected.state ~= "live"
+    or selected.kind ~= "checklist" or type(selected.revision) ~= "string"
+    or newItemDraft == "" then return end
+  pendingAction = "item_add"
+  pendingSequence = command("item_add", {
+    noteId = selected.id,
+    expectedRevision = selected.revision,
+    text = newItemDraft,
+  })
+  capture = { state = "sending", sequence = pendingSequence }
+  render()
+end
+
+local function saveChecklistItem(item)
+  if connection.state ~= "connected" or capture.state == "sending"
+    or selected == nil or selected.id ~= selectedID or selected.state ~= "live"
+    or type(item.id) ~= "string" or type(item.revision) ~= "string" then return end
+  local nextText = editItemDrafts[item.id]
+  if type(nextText) ~= "string" or nextText == (item.text or "") then return end
+  pendingAction = "item_edit"
+  pendingEditItemID = item.id
+  pendingSequence = command("item_edit", {
+    noteId = selected.id,
+    itemId = item.id,
+    expectedRevision = item.revision,
+    text = nextText,
+  })
+  capture = { state = "sending", sequence = pendingSequence }
+  render()
+end
+
+local function deleteChecklistItem(item)
+  if connection.state ~= "connected" or capture.state == "sending"
+    or selected == nil or selected.id ~= selectedID or selected.state ~= "live"
+    or type(item.id) ~= "string" or type(item.revision) ~= "string" then return end
+  pendingAction = "item_delete"
+  pendingEditItemID = item.id
+  pendingSequence = command("item_delete", {
+    noteId = selected.id,
+    itemId = item.id,
+    revision = item.revision,
+  })
+  capture = { state = "sending", sequence = pendingSequence }
+  render()
+end
+
+local function applyNoteFlag(flagName)
+  if connection.state ~= "connected" or capture.state == "sending"
+    or selected == nil or selected.id ~= selectedID or type(selected.revision) ~= "string" then return end
+  pendingAction = "note_flag"
+  pendingFlag = flagName
+  pendingSequence = command("note_flag", {
+    noteId = selected.id,
+    revision = selected.revision,
+    flag = flagName,
+  })
+  capture = { state = "sending", sequence = pendingSequence }
+  render()
+end
+
+local function liveAttachmentCount(n)
+  local count = 0
+  for _, att in ipairs(n.attachments or {}) do
+    if type(att) == "table" and att.deleted ~= true then count += 1 end
+  end
+  return count
 end
 
 local function checklistRow(item)
@@ -379,36 +525,205 @@ local function checklistRow(item)
   return ui.row({ key = "item-" .. item.id, gap = 7, paddingV = 1, align = "start" }, {
     ui.button({ glyph = if checked then "square-check" else "square", variant = "ghost", controlSize = "sm",
       tooltip = if checked then noctalia.tr("actions.uncheck") else noctalia.tr("actions.check"),
-      enabled = connection.state == "connected" and selected.state == "live" and pendingToggleItemID == nil,
+      enabled = connection.state == "connected" and selected.state == "live" and pendingToggleItemID == nil and capture.state ~= "sending",
       onClick = function() markChecked(item) end }),
     LinkView.render(item.text or "", label),
   })
 end
 
+local function sortChecklistItems(items)
+  local openItems, completedItems = {}, {}
+  for _, item in ipairs(items or {}) do
+    if item.deleted ~= true then
+      if item.checked then table.insert(completedItems, item)
+      else table.insert(openItems, item) end
+    end
+  end
+  local function byPosition(a, b)
+    if a.position ~= b.position then return (a.position or 0) < (b.position or 0) end
+    return tostring(a.id) < tostring(b.id)
+  end
+  table.sort(openItems, byPosition)
+  table.sort(completedItems, byPosition)
+  return openItems, completedItems
+end
+
+local function detailToolbar()
+  local ready = selected ~= nil and selected.id == selectedID
+  local canWrite = ready and connection.state == "connected" and capture.state ~= "sending"
+  local actions = {}
+  if ready and selected.state == "live" then
+    table.insert(actions, ui.button({ glyph = "pencil", variant = "ghost", controlSize = "sm",
+      selected = editingNote, enabled = capture.state ~= "sending",
+      tooltip = if editingNote then noctalia.tr("actions.done_editing") else noctalia.tr("actions.edit"),
+      onClick = function()
+        if editingNote then cancelEditNote() else startEditNote() end
+      end }))
+    table.insert(actions, ui.button({ glyph = "pin", variant = "ghost", controlSize = "sm",
+      selected = selected.pinned == true, enabled = canWrite,
+      tooltip = if selected.pinned then noctalia.tr("actions.unpin") else noctalia.tr("actions.pin"),
+      onClick = function() applyNoteFlag(if selected.pinned then "unpin" else "pin") end }))
+    table.insert(actions, ui.button({ glyph = if selected.archived then "archive-off" else "archive",
+      variant = "ghost", controlSize = "sm", enabled = canWrite,
+      tooltip = if selected.archived then noctalia.tr("actions.unarchive") else noctalia.tr("actions.archive"),
+      onClick = function() applyNoteFlag(if selected.archived then "unarchive" else "archive") end }))
+    table.insert(actions, ui.button({ glyph = "trash", variant = "ghost", controlSize = "sm",
+      enabled = canWrite, tooltip = noctalia.tr("actions.trash"),
+      onClick = function() trashConfirm = not trashConfirm; render() end }))
+  elseif ready and selected.state == "trash" then
+    table.insert(actions, ui.button({ text = noctalia.tr("actions.restore"), glyph = "restore",
+      variant = "outline", controlSize = "sm", enabled = canWrite,
+      onClick = function() applyNoteFlag("restore") end }))
+  end
+  table.insert(actions, ui.button({ glyph = "refresh", variant = "ghost", controlSize = "sm",
+    tooltip = noctalia.tr("actions.refresh_note"), enabled = selectedID ~= nil and capture.state ~= "sending",
+    onClick = function() command("open", { id = selectedID, fresh = true }) end }))
+  return ui.row({ gap = 8, align = "center", justify = "space_between" }, {
+    ui.button({ text = noctalia.tr("actions.back"), glyph = "arrow-left", variant = "ghost",
+      contentAlign = "start", onClick = function()
+        selected = nil; selectedID = nil; detailError = ""; resetDetailEdit(); render()
+      end }),
+    ui.row({ gap = 2, align = "center" }, actions),
+  })
+end
+
+local function detailEditTextView()
+  local canWrite = connection.state == "connected" and capture.state ~= "sending"
+  local changed = editTitleDraft ~= (selected.title or "") or editTextDraft ~= (selected.text or "")
+  local actionBar = if editDiscardConfirm then ui.row({ gap = 8, align = "center", justify = "space_between" }, {
+    ui.button({ text = noctalia.tr("actions.keep_editing"), variant = "ghost",
+      onClick = function() editDiscardConfirm = false; render() end }),
+    ui.button({ text = noctalia.tr("actions.confirm_discard"), variant = "destructive", onClick = cancelEditNote }),
+  }) else ui.row({ gap = 8, align = "center", justify = "space_between" }, {
+    ui.button({ text = noctalia.tr("actions.cancel"), variant = "ghost",
+      enabled = capture.state ~= "sending", onClick = cancelEditNote }),
+    ui.button({ text = noctalia.tr("actions.save_changes"), variant = "primary",
+      enabled = canWrite and changed, onClick = saveEditedNote }),
+  })
+  return ui.column({ flexGrow = 1, gap = 12 }, {
+    ui.input({ key = "edit-title-" .. tostring(editKey), value = editTitleDraft,
+      placeholder = noctalia.tr("compose.title"),
+      onChange = function(value) editTitleDraft = value; editDiscardConfirm = false; render() end }),
+    ui.input({ key = "edit-body-" .. tostring(editKey), value = editTextDraft, multiline = true,
+      flexGrow = 1, focus = true, placeholder = noctalia.tr("compose.body"),
+      onChange = function(value) editTextDraft = value; editDiscardConfirm = false; render() end,
+      onSubmit = function(value) editTextDraft = value; saveEditedNote() end }),
+    actionBar,
+    ui.label({ visible = connection.state ~= "connected", text = noctalia.tr("compose.offline"),
+      fontSize = 11, color = "on_surface_variant" }),
+  })
+end
+
+local function detailEditChecklistView()
+  local canWrite = connection.state == "connected" and capture.state ~= "sending"
+  local titleChanged = editTitleDraft ~= (selected.title or "")
+  local openItems, completedItems = sortChecklistItems(selected.items)
+  local rows = {}
+  local function appendEditRows(list)
+    for _, entry in ipairs(list) do
+      local item = entry
+      local draftVal = if editItemDrafts[item.id] ~= nil then editItemDrafts[item.id] else (item.text or "")
+      local itemChanged = draftVal ~= (item.text or "")
+      table.insert(rows, ui.row({ key = "edit-item-row-" .. item.id .. "-" .. tostring(item.revision), gap = 6, align = "center" }, {
+        ui.input({ key = "edit-item-" .. item.id .. "-" .. tostring(item.revision), value = draftVal, flexGrow = 1,
+          placeholder = noctalia.tr("compose.list_item"),
+          onChange = function(value) editItemDrafts[item.id] = value; render() end,
+          onSubmit = function(value) editItemDrafts[item.id] = value; saveChecklistItem(item) end }),
+        ui.button({ glyph = "check", variant = if itemChanged then "primary" else "ghost", controlSize = "sm",
+          tooltip = noctalia.tr("actions.save_item"), enabled = canWrite and itemChanged,
+          onClick = function() saveChecklistItem(item) end }),
+        ui.button({ glyph = "trash", variant = "ghost", controlSize = "sm",
+          tooltip = noctalia.tr("actions.delete_item"), enabled = canWrite,
+          onClick = function() deleteChecklistItem(item) end }),
+      }))
+    end
+  end
+  appendEditRows(openItems)
+  if #openItems > 0 and #completedItems > 0 then
+    table.insert(rows, ui.separator({ color = "outline/0.4", spacing = 6 }))
+  end
+  appendEditRows(completedItems)
+  return ui.column({ flexGrow = 1, gap = 10 }, {
+    ui.row({ gap = 6, align = "center" }, {
+      ui.input({ key = "edit-title-" .. tostring(editKey), value = editTitleDraft, flexGrow = 1,
+        placeholder = noctalia.tr("compose.title"),
+        onChange = function(value) editTitleDraft = value; render() end,
+        onSubmit = function(value) editTitleDraft = value; saveEditedNote() end }),
+      ui.button({ glyph = "check", variant = if titleChanged then "primary" else "ghost", controlSize = "sm",
+        tooltip = noctalia.tr("actions.save_changes"), enabled = canWrite and titleChanged,
+        onClick = saveEditedNote }),
+    }),
+    ui.separator({ color = "outline/0.3" }),
+    ui.scroll({ flexGrow = 1, gap = 7, paddingV = 4 }, rows),
+    ui.row({ gap = 8, align = "center", justify = "space_between" }, {
+      ui.label({ visible = connection.state ~= "connected", text = noctalia.tr("compose.offline"),
+        fontSize = 11, color = "on_surface_variant", flexGrow = 1 }),
+      ui.button({ text = noctalia.tr("actions.done_editing"), variant = "ghost",
+        enabled = capture.state ~= "sending", onClick = cancelEditNote }),
+    }),
+  })
+end
+
 local function detailView()
+  local ready = selected ~= nil and selected.id == selectedID
+  local headerChildren = { detailToolbar() }
+  if trashConfirm and ready and selected.state == "live" then
+    table.insert(headerChildren, ui.row({ gap = 8, align = "center", paddingH = 10, paddingV = 8,
+      radius = 8, fill = "surface_variant/0.55" }, {
+      ui.label({ text = noctalia.tr("notes.trash_prompt"), fontSize = 12, color = "on_surface", flexGrow = 1 }),
+      ui.button({ text = noctalia.tr("actions.cancel"), variant = "ghost", controlSize = "sm",
+        onClick = function() trashConfirm = false; render() end }),
+      ui.button({ text = noctalia.tr("actions.confirm_trash"), variant = "destructive", controlSize = "sm",
+        enabled = connection.state == "connected" and capture.state ~= "sending",
+        onClick = function() applyNoteFlag("trash") end }),
+    }))
+  end
+  if ready and editingNote and selected.state == "live" then
+    table.insert(headerChildren, if selected.kind == "checklist" then detailEditChecklistView() else detailEditTextView())
+    return ui.column({ flexGrow = 1, gap = 10 }, headerChildren)
+  end
+
   local contents = {}
-  if selected ~= nil and selected.id == selectedID then
+  if ready then
     table.insert(contents, ui.label({ text = noteTitle(selected), fontSize = 21,
       fontWeight = "semibold", color = "on_surface", maxLines = 3 }))
-    table.insert(contents, ui.label({ text = dateLabel(selected.updated), fontSize = 11,
-      color = "on_surface_variant" }))
+    local meta = { ui.label({ text = dateLabel(selected.updated), fontSize = 11, color = "on_surface_variant" }) }
+    if selected.pinned == true and selected.state == "live" then
+      table.insert(meta, ui.label({ text = "· " .. noctalia.tr("notes.pinned"), fontSize = 11, color = "primary" }))
+    end
+    if selected.archived == true and selected.state == "live" then
+      table.insert(meta, ui.label({ text = "· " .. noctalia.tr("notes.archived"), fontSize = 11, color = "on_surface_variant" }))
+    end
+    if selected.state == "trash" then
+      table.insert(meta, ui.label({ text = "· " .. noctalia.tr("notes.in_trash"), fontSize = 11, color = "on_surface_variant" }))
+    end
+    table.insert(contents, ui.row({ gap = 6, align = "center" }, meta))
+    local attCount = liveAttachmentCount(selected)
+    if attCount > 0 then
+      local attLabel = if attCount == 1 then noctalia.tr("notes.attachments_one")
+        else tostring(attCount) .. " " .. noctalia.tr("notes.attachments_many")
+      table.insert(contents, ui.row({ gap = 5, align = "center" }, {
+        ui.glyph({ name = "paperclip", size = 13, color = "on_surface_variant" }),
+        ui.label({ text = attLabel, fontSize = 11, color = "on_surface_variant" }),
+      }))
+    end
     table.insert(contents, ui.separator({ color = "outline/0.32", spacing = 5 }))
     if detailError ~= "" then table.insert(contents, ui.label({ text = detailError, fontSize = 12, color = "error" })) end
     if selected.kind == "checklist" then
-      local openItems, completedItems = {}, {}
-      for _, item in ipairs(selected.items or {}) do
-        if item.deleted ~= true then
-          if item.checked then table.insert(completedItems, item)
-          else table.insert(openItems, item) end
-        end
-      end
-      local function byPosition(a, b)
-        if a.position ~= b.position then return (a.position or 0) < (b.position or 0) end
-        return tostring(a.id) < tostring(b.id)
-      end
-      table.sort(openItems, byPosition)
-      table.sort(completedItems, byPosition)
+      local openItems, completedItems = sortChecklistItems(selected.items)
       for _, item in ipairs(openItems) do table.insert(contents, checklistRow(item)) end
+      if selected.state == "live" then
+        local canWrite = connection.state == "connected" and capture.state ~= "sending"
+        table.insert(contents, ui.row({ gap = 6, align = "center", paddingV = 4 }, {
+          ui.input({ key = "new-item-" .. tostring(newItemKey), value = newItemDraft, flexGrow = 1,
+            placeholder = noctalia.tr("compose.add_item_placeholder"), enabled = canWrite,
+            onChange = function(value) newItemDraft = value; render() end,
+            onSubmit = function(value) newItemDraft = value; addChecklistItem() end }),
+          ui.button({ glyph = "plus", variant = "ghost", controlSize = "sm",
+            tooltip = noctalia.tr("actions.add_item"), enabled = canWrite and newItemDraft ~= "",
+            onClick = addChecklistItem }),
+        }))
+      end
       if #openItems > 0 and #completedItems > 0 then
         table.insert(contents, ui.separator({ color = "outline/0.5", spacing = 9 }))
       end
@@ -424,15 +739,8 @@ local function detailView()
     table.insert(contents, ui.label({ text = if detailError ~= "" then detailError else noctalia.tr("status.loading"),
       color = "on_surface_variant" }))
   end
-  return ui.column({ flexGrow = 1, gap = 10 }, {
-    ui.row({ gap = 8, align = "center", justify = "space_between" }, {
-      ui.button({ text = noctalia.tr("actions.back"), glyph = "arrow-left", variant = "ghost",
-        contentAlign = "start", onClick = function() selected = nil; selectedID = nil; detailError = ""; render() end }),
-      ui.button({ glyph = "refresh", variant = "ghost", controlSize = "sm", tooltip = noctalia.tr("actions.refresh_note"),
-        enabled = selectedID ~= nil, onClick = function() command("open", { id = selectedID, fresh = true }) end }),
-    }),
-    ui.scroll({ flexGrow = 1, gap = 11, padding = 9 }, contents),
-  })
+  table.insert(headerChildren, ui.scroll({ flexGrow = 1, gap = 11, padding = 9 }, contents))
+  return ui.column({ flexGrow = 1, gap = 10 }, headerChildren)
 end
 
 render = function()
@@ -443,13 +751,15 @@ render = function()
   panel.render(ui.column({ flexGrow = 1, gap = 14, padding = 16 }, {
     header(),
     ui.label({ visible = issue, text = statusText(), fontSize = 12,
-      color = if connection.state == "unknown" or connection.state == "conflict" then "error" else "on_surface_variant" }),
+      color = if connection.state == "unknown" or connection.state == "conflict" or connection.state == "recovery_required" then "error" else "on_surface_variant" }),
     ui.label({ visible = warning ~= "", text = warning, fontSize = 11,
       color = "on_surface_variant", maxLines = 3 }),
     ui.label({ visible = writeMessage ~= "", text = writeMessage, fontSize = 11,
       color = if capture.state == "error" then "error" else "primary", maxLines = 3 }),
     ui.button({ visible = connection.state == "unknown", text = noctalia.tr("actions.retry"), variant = "outline",
       onClick = function() command("retry") end }),
+    ui.button({ visible = connection.state == "conflict", text = noctalia.tr("actions.dismiss_conflict"), variant = "outline",
+      onClick = function() command("clear_conflict", { noteId = selectedID }) end }),
     if setupOpen then setupView() elseif selectedID ~= nil then detailView() elseif composerOpen then editorView() else listView(),
   }))
 end
@@ -482,18 +792,31 @@ noctalia.state.watch("capture", function(value)
   capture = value
   if pendingSequence ~= nil and value.sequence == pendingSequence and value.state ~= "sending" then
     pendingSequence = nil
-    if pendingCreateKind ~= nil then
-      if value.state == "saved" then
+    if value.state == "saved" then
+      if pendingAction == "create" then
         if pendingCreateKind == "checklist" then
           listTitleDraft = ""; listRowKey += 1
           listDraftItems = { { key = listRowKey, text = "" } }
         else titleDraft = ""; textDraft = "" end
         draftKey += 1; composerOpen = false; discardConfirm = false
+      elseif pendingAction == "edit" then
+        if selected ~= nil and selected.kind == "text" then
+          editingNote = false; editDiscardConfirm = false
+        end
+      elseif pendingAction == "item_add" then
+        newItemDraft = ""; newItemKey += 1
+      elseif (pendingAction == "item_edit" or pendingAction == "item_delete") and pendingEditItemID ~= nil then
+        editItemDrafts[pendingEditItemID] = nil
+      elseif pendingAction == "note_flag" then
+        trashConfirm = false
+        if pendingFlag == "trash" or pendingFlag == "archive" or pendingFlag == "unarchive" or pendingFlag == "restore" then
+          selected = nil; selectedID = nil; resetDetailEdit()
+        end
       end
-      pendingCreateKind = nil
-    elseif value.state ~= "saved" then
+    else
       pendingToggleItemID = nil; pendingToggleTarget = nil
     end
+    pendingAction = nil; pendingFlag = nil; pendingEditItemID = nil; pendingCreateKind = nil
   end
   render()
 end)
@@ -504,6 +827,7 @@ function onOpen(_context)
   capture = noctalia.state.get("capture") or capture
   selected = nil
   selectedID = nil
+  resetDetailEdit()
   command("refresh")
   render()
 end
