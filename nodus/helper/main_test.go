@@ -296,7 +296,7 @@ func TestCheckedConflictPreservesOriginalProposal(t *testing.T) {
 		t.Fatalf("conflict not surfaced: %s %v", out, err)
 	}
 	m, ok := journal()
-	if writes.Load() != 1 || !ok || m.State != "conflict" || m.Method != "PATCH" || !strings.Contains(string(m.Body), `"expectedRevision":"7"`) {
+	if writes.Load() != 1 || !ok || m.State != "conflict" || m.ConflictID != "conflict_1" || m.ConflictRevision != "8" || m.Method != "PATCH" || !strings.Contains(string(m.Body), `"expectedRevision":"7"`) {
 		t.Fatalf("conflict proposal lost: %+v, %d writes", m, writes.Load())
 	}
 }
@@ -569,11 +569,100 @@ func TestClearConflictOnlyClearsConflictState(t *testing.T) {
 	if err := save("mutation.json", unknown); err != nil {
 		t.Fatal(err)
 	}
+	if out, err := exec.Command(binary, "--data-dir", directory, "clear-conflict").CombinedOutput(); err == nil {
+		t.Fatalf("legacy 409 with only conflictId was cleared: %s", out)
+	}
+	if m, ok := journal(); !ok || m.State != "unknown" || string(m.Body) != string(unknown.Body) || m.ConflictID != unknown.ConflictID {
+		t.Fatal("legacy evidence lost")
+	}
+	unknown.ConflictRevision = "3"
+	if err := save("mutation.json", unknown); err != nil {
+		t.Fatal(err)
+	}
 	if out, err := exec.Command(binary, "--data-dir", directory, "clear-conflict").CombinedOutput(); err != nil || !strings.Contains(string(out), `"state":"cleared"`) {
 		t.Fatalf("clear-conflict failed: %s %v", out, err)
 	}
 	if _, ok := journal(); ok {
 		t.Fatal("conflict journal was not cleared")
+	}
+}
+func TestAmbiguous409RetainsExactRetry(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "helper")
+	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %s %v", out, err)
+	}
+	for _, response := range []string{`not-json`, `{}`, `{"code":"terminal_conflict","conflictId":"existing"}`, `{"code":"idempotency_key_reuse"}`, `{"code":"new_code","conflictId":"c","revision":"3"}`, `{"code":"durable_conflict","conflictId":"c"}`, `{"code":"durable_conflict","conflictId":"/","revision":"3"}`, `{"error":"conflict","code":"durable_conflict","conflictId":"c","revision":"03"}`, `{"code":"durable_conflict","conflictId":"c","revision":"3"}`, `{"error":"conflict","code":"terminal_conflict","code":"durable_conflict","conflictId":"c","revision":"3"}`, `{"error":"conflict","code":"durable_conflict","conflictId":"c","revision":"3","extra":false}`} {
+		t.Run(response, func(t *testing.T) {
+			body := `{"requestId":"req_u", "deviceId":"dev_a","expectedRevision":"1","title":"mine"}`
+			p, _ := setup(t, func(w http.ResponseWriter, r *http.Request) {
+				got, _ := io.ReadAll(r.Body)
+				if string(got) != body || r.Method != "PATCH" || r.URL.Path != "/api/v2/notes/note_1" {
+					t.Error("retry changed")
+				}
+				w.WriteHeader(409)
+				fmt.Fprint(w, response)
+			})
+			draft := filepath.Join(directory, "test-draft")
+			if err := os.WriteFile(draft, []byte("mine"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			m := mutation{State: "unknown", Realm: p.Realm, TokenID: p.TokenID, DeviceID: p.DeviceID, RequestID: "req_u", Method: "PATCH", Path: "/api/v2/notes/note_1", Body: []byte(body), Draft: draft}
+			if err := save("mutation.json", m); err != nil {
+				t.Fatal(err)
+			}
+			for _, action := range []string{"retry", "clear-conflict", "retry"} {
+				out, err := exec.Command(binary, "--data-dir", directory, action).CombinedOutput()
+				if err == nil || (action == "retry" && !strings.Contains(string(out), "HTTP 409")) {
+					t.Fatalf("%s: %s %v", action, out, err)
+				}
+			}
+			kept, ok := journal()
+			if strings.Contains(response, `"conflictId":"existing"`) && kept.ConflictID != "existing" {
+				t.Fatal("related conflict reference lost")
+			}
+			data, err := os.ReadFile(draft)
+			if !ok || kept.State != "unknown" || kept.RequestID != m.RequestID || string(kept.Body) != body || err != nil || string(data) != "mine" {
+				t.Fatal("ambiguous response lost evidence")
+			}
+		})
+	}
+}
+func TestSyncShowsServerBlockWithPendingWrite(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "helper")
+	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %s %v", out, err)
+	}
+	for _, tc := range []struct {
+		code int
+		want string
+	}{{429, "rate_limited"}, {503, "recovery_required"}} {
+		t.Run(tc.want, func(t *testing.T) {
+			p, _ := setup(t)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.code)
+				fmt.Fprint(w, `{"code":"recovery_required"}`)
+			}))
+			defer srv.Close()
+			p.Origin = srv.URL
+			if err := save("profile.json", p); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := secret("store", "credential", p.Origin, "token_a.secret"); err != nil {
+				t.Fatal(err)
+			}
+			m := mutation{State: "unknown", RequestID: "req_u", Method: "PATCH", Path: "/api/v2/notes/note_1", Body: []byte(`{}`)}
+			if err := save("mutation.json", m); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command(binary, "--data-dir", directory, "sync", "0").CombinedOutput()
+			var response envelope
+			if err != nil || json.Unmarshal(out, &response) != nil || response.State != tc.want {
+				t.Fatalf("sync: %s %v", out, err)
+			}
+			if kept, ok := journal(); !ok || kept.State != "unknown" {
+				t.Fatal("pending write lost")
+			}
+		})
 	}
 }
 func TestJson4xxRejectionClearsJournal(t *testing.T) {

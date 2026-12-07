@@ -43,16 +43,17 @@ type cache struct {
 	Resources map[string]json.RawMessage `json:"resources"`
 }
 type mutation struct {
-	State      string `json:"state"`
-	Realm      string `json:"realmId"`
-	TokenID    string `json:"tokenId"`
-	DeviceID   string `json:"deviceId"`
-	RequestID  string `json:"requestId"`
-	Method     string `json:"method"`
-	Path       string `json:"path"`
-	Body       []byte `json:"body"`
-	Draft      string `json:"draft"`
-	ConflictID string `json:"conflictId,omitempty"`
+	State            string `json:"state"`
+	Realm            string `json:"realmId"`
+	TokenID          string `json:"tokenId"`
+	DeviceID         string `json:"deviceId"`
+	RequestID        string `json:"requestId"`
+	Method           string `json:"method"`
+	Path             string `json:"path"`
+	Body             []byte `json:"body"`
+	Draft            string `json:"draft"`
+	ConflictID       string `json:"conflictId,omitempty"`
+	ConflictRevision string `json:"conflictRevision,omitempty"`
 }
 type initialItem struct {
 	ID   string `json:"id"`
@@ -118,6 +119,39 @@ type apiError struct {
 	Error      string `json:"error"`
 	Code       string `json:"code"`
 	ConflictID string `json:"conflictId"`
+}
+
+// Only the closed v2 durable receipt proves that Web holds this proposal.
+// In particular, do not accept duplicate keys or Go's case-insensitive struct keys.
+func durableConflict(body []byte) (id, revision string, ok bool) {
+	if !json.Valid(body) {
+		return
+	}
+	d := json.NewDecoder(bytes.NewReader(body))
+	if start, _ := d.Token(); start != json.Delim('{') {
+		return
+	}
+	fields := map[string]string{}
+	for d.More() {
+		key, _ := d.Token()
+		switch key {
+		case "error", "code", "conflictId", "revision":
+		default:
+			return
+		}
+		name := key.(string)
+		if _, duplicate := fields[name]; duplicate {
+			return
+		}
+		value, _ := d.Token()
+		s, isString := value.(string)
+		if !isString {
+			return
+		}
+		fields[name] = s
+	}
+	id, revision = fields["conflictId"], fields["revision"]
+	return id, revision, len(fields) == 4 && fields["code"] == "durable_conflict" && validID(id) && validDecimal(revision)
 }
 
 var directory string
@@ -576,8 +610,9 @@ func journal() (mutation, bool) {
 	if err != nil || !validID(m.RequestID) || len(m.Body) == 0 || !validMutationPath(m.Method, m.Path) {
 		die("Mutation journal needs manual recovery")
 	}
-	if m.State == "sending" {
-		m.State = "unknown" // Process death after dispatch cannot prove non-commit.
+	// Older helpers recorded every 409 as conflict, even without a durable receipt.
+	if m.State == "sending" || (m.State == "conflict" && (!validID(m.ConflictID) || !validDecimal(m.ConflictRevision))) {
+		m.State = "unknown"
 		if save("mutation.json", m) != nil {
 			die("Cannot preserve unknown write")
 		}
@@ -775,7 +810,7 @@ func syncNotes(offset int) {
 		}
 		more = page.HasMore
 	}
-	if m, ok := journal(); ok {
+	if m, ok := journal(); ok && state != "recovery_required" && state != "rate_limited" {
 		state = m.State
 	}
 	notes, next, totals := noteSummaries(c, offset)
@@ -1288,15 +1323,20 @@ func send(p profile, cred string, m mutation) {
 		}
 	}
 	if code == 409 {
+		if id, revision, ok := durableConflict(b); ok {
+			m.ConflictID, m.ConflictRevision = id, revision
+			m.State = "conflict"
+			if save("mutation.json", m) != nil {
+				die("Conflict; could not persist evidence")
+			}
+			die("This write conflicted with another change; review it in Nodus Web")
+		}
+		// A terminal or historical receipt may identify related evidence. Keep
+		// that reference without treating it as proof of a durable proposal.
 		var api apiError
-		if json.Unmarshal(b, &api) == nil && validID(api.ConflictID) {
+		if m.ConflictID == "" && json.Unmarshal(b, &api) == nil && validID(api.ConflictID) {
 			m.ConflictID = api.ConflictID
 		}
-		m.State = "conflict"
-		if save("mutation.json", m) != nil {
-			die("Conflict; could not persist evidence")
-		}
-		die("This write conflicted with another change; review it in Nodus Web")
 	}
 	if code == 400 || code == 401 || code == 403 || code == 404 || code == 405 || code == 413 || code == 415 {
 		var api apiError

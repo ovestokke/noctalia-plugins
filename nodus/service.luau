@@ -77,7 +77,8 @@ local function sync(offset)
       if response.state == "offline" then connMessage = "Showing saved notes; Nodus is unreachable"
       elseif response.state == "recovery_required" then connMessage = "Nodus server is in recovery quarantine; writes are paused" end
       connection(response.state, connMessage)
-      if offset == 0 then lastSync = if response.state == "rate_limited" then tick + 30 else tick end
+      if response.state == "rate_limited" then lastSync = tick + 30
+      elseif offset == 0 then lastSync = tick end
     end
     finish()
   end)
@@ -234,8 +235,22 @@ local function pairDevice()
   lastSync = tick - 29
 end
 
+local function isRead(command)
+  return command.action == "refresh" or command.action == "more" or command.action == "open"
+end
+
 dispatch = function(command)
-  if busy then pending = command; return end
+  if busy then
+    if pending == nil or isRead(pending) then
+      pending = command
+    elseif not isRead(command) then
+      noctalia.state.set("capture", { sequence = command.sequence, state = "error",
+        message = "Another action is pending; this action was not started" })
+    elseif command.action == "open" then
+      noctalia.state.set("detailError", "Another action is pending; open the note again")
+    end
+    return
+  end
   if command.action == "pair" then pairDevice()
   elseif command.action == "refresh" then if lastSync <= tick then sync(0) end
   elseif command.action == "more" then if nextPage and lastSync <= tick then sync(#notes) end

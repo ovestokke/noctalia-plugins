@@ -20,11 +20,15 @@ local listDraftItems = { { key = 1, text = "" } }
 local listRowKey = 1
 local draftKey = 0
 local editingNote = false
+local editBase = nil
+local savedChecklistTitle = nil
+local pendingEditTitle = nil
 local editTitleDraft = ""
 local editTextDraft = ""
 local editDiscardConfirm = false
 local editKey = 0
 local newItemDraft = ""
+local newItemRevision = nil
 local newItemKey = 0
 local editItemDrafts = {}
 local trashConfirm = false
@@ -42,11 +46,13 @@ local render
 
 local function resetDetailEdit()
   editingNote = false
+  editBase = nil
   editTitleDraft = ""
   editTextDraft = ""
   editDiscardConfirm = false
   editItemDrafts = {}
   newItemDraft = ""
+  newItemRevision = nil
   newItemKey += 1
   trashConfirm = false
 end
@@ -401,6 +407,8 @@ end
 local function startEditNote()
   if selected == nil or selected.id ~= selectedID or selected.state ~= "live" then return end
   editingNote = true
+  editBase = selected
+  savedChecklistTitle = nil
   editTitleDraft = selected.title or ""
   editTextDraft = selected.text or ""
   editDiscardConfirm = false
@@ -412,7 +420,7 @@ end
 
 local function cancelEditNote()
   if selected ~= nil and selected.kind == "text" then
-    local changed = editTitleDraft ~= (selected.title or "") or editTextDraft ~= (selected.text or "")
+    local changed = editTitleDraft ~= (editBase.title or "") or editTextDraft ~= (editBase.text or "")
     if changed and not editDiscardConfirm then
       editDiscardConfirm = true
       render()
@@ -428,19 +436,21 @@ end
 local function saveEditedNote()
   if connection.state ~= "connected" or capture.state == "sending"
     or selected == nil or selected.id ~= selectedID or selected.state ~= "live"
-    or type(selected.revision) ~= "string" then return end
-  local payload = { noteId = selected.id, expectedRevision = selected.revision }
+    or not editingNote or editBase.id ~= selectedID or type(editBase.revision) ~= "string" then return end
+  local payload = { noteId = selected.id, expectedRevision = editBase.revision }
   local changed = false
-  if editTitleDraft ~= (selected.title or "") then
+  if editTitleDraft ~= (editBase.title or "") then
     payload.title = editTitleDraft
     changed = true
   end
-  if selected.kind == "text" and editTextDraft ~= (selected.text or "") then
+  if selected.kind == "text" and editTextDraft ~= (editBase.text or "") then
     payload.text = editTextDraft
     changed = true
   end
   if not changed then return end
   pendingAction = "edit"
+  pendingEditTitle = payload.title
+  savedChecklistTitle = nil
   pendingSequence = command("edit", payload)
   capture = { state = "sending", sequence = pendingSequence }
   render()
@@ -449,12 +459,12 @@ end
 local function addChecklistItem()
   if connection.state ~= "connected" or capture.state == "sending"
     or selected == nil or selected.id ~= selectedID or selected.state ~= "live"
-    or selected.kind ~= "checklist" or type(selected.revision) ~= "string"
+    or selected.kind ~= "checklist" or type(newItemRevision) ~= "string"
     or newItemDraft == "" then return end
   pendingAction = "item_add"
   pendingSequence = command("item_add", {
     noteId = selected.id,
-    expectedRevision = selected.revision,
+    expectedRevision = newItemRevision,
     text = newItemDraft,
   })
   capture = { state = "sending", sequence = pendingSequence }
@@ -465,15 +475,15 @@ local function saveChecklistItem(item)
   if connection.state ~= "connected" or capture.state == "sending"
     or selected == nil or selected.id ~= selectedID or selected.state ~= "live"
     or type(item.id) ~= "string" or type(item.revision) ~= "string" then return end
-  local nextText = editItemDrafts[item.id]
-  if type(nextText) ~= "string" or nextText == (item.text or "") then return end
+  local draft = editItemDrafts[item.id]
+  if draft == nil or type(draft.base.revision) ~= "string" or draft.text == (draft.base.text or "") then return end
   pendingAction = "item_edit"
   pendingEditItemID = item.id
   pendingSequence = command("item_edit", {
     noteId = selected.id,
     itemId = item.id,
-    expectedRevision = item.revision,
-    text = nextText,
+    expectedRevision = draft.base.revision,
+    text = draft.text,
   })
   capture = { state = "sending", sequence = pendingSequence }
   render()
@@ -589,7 +599,7 @@ end
 
 local function detailEditTextView()
   local canWrite = connection.state == "connected" and capture.state ~= "sending"
-  local changed = editTitleDraft ~= (selected.title or "") or editTextDraft ~= (selected.text or "")
+  local changed = editTitleDraft ~= (editBase.title or "") or editTextDraft ~= (editBase.text or "")
   local actionBar = if editDiscardConfirm then ui.row({ gap = 8, align = "center", justify = "space_between" }, {
     ui.button({ text = noctalia.tr("actions.keep_editing"), variant = "ghost",
       onClick = function() editDiscardConfirm = false; render() end }),
@@ -616,25 +626,28 @@ end
 
 local function detailEditChecklistView()
   local canWrite = connection.state == "connected" and capture.state ~= "sending"
-  local titleChanged = editTitleDraft ~= (selected.title or "")
+  local titleChanged = editTitleDraft ~= (editBase.title or "")
   local openItems, completedItems = sortChecklistItems(selected.items)
   local rows = {}
   local function appendEditRows(list)
     for _, entry in ipairs(list) do
       local item = entry
-      local draftVal = if editItemDrafts[item.id] ~= nil then editItemDrafts[item.id] else (item.text or "")
-      local itemChanged = draftVal ~= (item.text or "")
-      table.insert(rows, ui.row({ key = "edit-item-row-" .. item.id .. "-" .. tostring(item.revision), gap = 6, align = "center" }, {
-        ui.input({ key = "edit-item-" .. item.id .. "-" .. tostring(item.revision), value = draftVal, flexGrow = 1,
+      local draft = editItemDrafts[item.id]
+      local base = if draft then draft.base else item
+      local draftVal = if draft then draft.text else (base.text or "")
+      local itemChanged = draftVal ~= (base.text or "")
+      local function change(value) editItemDrafts[item.id] = { base = base, text = value } end
+      table.insert(rows, ui.row({ key = "edit-item-row-" .. item.id .. "-" .. tostring(base.revision), gap = 6, align = "center" }, {
+        ui.input({ key = "edit-item-" .. item.id .. "-" .. tostring(base.revision), value = draftVal, flexGrow = 1,
           placeholder = noctalia.tr("compose.list_item"),
-          onChange = function(value) editItemDrafts[item.id] = value; render() end,
-          onSubmit = function(value) editItemDrafts[item.id] = value; saveChecklistItem(item) end }),
+          onChange = function(value) change(value); render() end,
+          onSubmit = function(value) change(value); saveChecklistItem(item) end }),
         ui.button({ glyph = "check", variant = if itemChanged then "primary" else "ghost", controlSize = "sm",
           tooltip = noctalia.tr("actions.save_item"), enabled = canWrite and itemChanged,
           onClick = function() saveChecklistItem(item) end }),
         ui.button({ glyph = "trash", variant = "ghost", controlSize = "sm",
           tooltip = noctalia.tr("actions.delete_item"), enabled = canWrite,
-          onClick = function() deleteChecklistItem(item) end }),
+          onClick = function() deleteChecklistItem(base) end }),
       }))
     end
   end
@@ -714,11 +727,16 @@ local function detailView()
       for _, item in ipairs(openItems) do table.insert(contents, checklistRow(item)) end
       if selected.state == "live" then
         local canWrite = connection.state == "connected" and capture.state ~= "sending"
+        local baseRevision = newItemRevision or selected.revision
+        local function change(value)
+          newItemRevision = if value == "" then nil else baseRevision
+          newItemDraft = value
+        end
         table.insert(contents, ui.row({ gap = 6, align = "center", paddingV = 4 }, {
           ui.input({ key = "new-item-" .. tostring(newItemKey), value = newItemDraft, flexGrow = 1,
             placeholder = noctalia.tr("compose.add_item_placeholder"), enabled = canWrite,
-            onChange = function(value) newItemDraft = value; render() end,
-            onSubmit = function(value) newItemDraft = value; addChecklistItem() end }),
+            onChange = function(value) change(value); render() end,
+            onSubmit = function(value) change(value); addChecklistItem() end }),
           ui.button({ glyph = "plus", variant = "ghost", controlSize = "sm",
             tooltip = noctalia.tr("actions.add_item"), enabled = canWrite and newItemDraft ~= "",
             onClick = addChecklistItem }),
@@ -776,6 +794,13 @@ noctalia.state.watch("notes", function(value) if type(value) == "table" then lis
 noctalia.state.watch("selected", function(value)
   if type(value) ~= "table" then return end
   selected = value
+  if editingNote and value.id == selectedID and savedChecklistTitle ~= nil then
+    if editTitleDraft == savedChecklistTitle then
+      editBase = value
+      editTitleDraft = value.title or ""
+    end
+    savedChecklistTitle = nil
+  end
   if pendingToggleItemID ~= nil and value.id == selectedID then
     for _, item in ipairs(value.items or {}) do
       if item.id == pendingToggleItemID and item.checked == pendingToggleTarget then
@@ -802,9 +827,11 @@ noctalia.state.watch("capture", function(value)
       elseif pendingAction == "edit" then
         if selected ~= nil and selected.kind == "text" then
           editingNote = false; editDiscardConfirm = false
+        elseif editBase ~= nil then
+          savedChecklistTitle = pendingEditTitle
         end
       elseif pendingAction == "item_add" then
-        newItemDraft = ""; newItemKey += 1
+        newItemDraft = ""; newItemRevision = nil; newItemKey += 1
       elseif (pendingAction == "item_edit" or pendingAction == "item_delete") and pendingEditItemID ~= nil then
         editItemDrafts[pendingEditItemID] = nil
       elseif pendingAction == "note_flag" then
@@ -816,6 +843,7 @@ noctalia.state.watch("capture", function(value)
     else
       pendingToggleItemID = nil; pendingToggleTarget = nil
     end
+    pendingEditTitle = nil
     pendingAction = nil; pendingFlag = nil; pendingEditItemID = nil; pendingCreateKind = nil
   end
   render()

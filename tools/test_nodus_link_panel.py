@@ -99,14 +99,37 @@ local function scenario(note, expectedUrls)
     checkbox.props.onClick()
     assert(#commands == 1 and commands[1].action == "checked" and commands[1].checked == true)
     assert(#calls == before, "checkbox opened a link")
+    watchers.capture({sequence = commands[1].sequence, state = "error"})
   else
     assert(find(tree, function(n) return n.kind == "label" and n.props.text == note.text end), "raw note text changed")
   end
+  local function control(prop, value)
+    return assert(find(tree, function(n) return n.props[prop] == value end)).props
+  end
+  control("glyph", "pencil").onClick()
+  local fresh = table.clone(note)
+  fresh.revision, fresh.title = "12", "Remote title"
+  if note.kind == "text" then
+    control("key", "edit-body-1").onChange("My draft")
+    watchers.selected(fresh)
+    control("text", "actions.save_changes").onClick()
+    local cmd = commands[#commands]
+    assert(cmd.action == "edit" and cmd.text == "My draft" and cmd.title == nil and cmd.expectedRevision == "10")
+  else
+    control("key", "edit-item-item_a-1").onChange("My item")
+    fresh.items = table.clone(note.items)
+    fresh.items[1] = table.clone(note.items[1])
+    fresh.items[1].revision, fresh.items[1].text = "11", "Remote item"
+    watchers.selected(fresh)
+    control("key", "edit-item-item_a-1").onSubmit("My item")
+    local cmd = commands[#commands]
+    assert(cmd.action == "item_edit" and cmd.text == "My item" and cmd.expectedRevision == "1")
+  end
 end
-scenario({id = "note_text", kind = "text", title = "Test", state = "live",
+scenario({revision = "10", id = "note_text", kind = "text", title = "Test", state = "live",
   text = "Keep <b>https://example.com/a</b> & markup\nhttp://example.org/b?x=1&y=2."},
   {"https://example.com/a", "http://example.org/b?x=1&y=2"})
-scenario({id = "note_list", kind = "checklist", title = "Test", state = "live", items = {
+scenario({revision = "10", id = "note_list", kind = "checklist", title = "Test", state = "live", items = {
   {id = "item_a", position = 0, revision = "1", text = "https://example.com/a", checked = false},
   {id = "item_b", position = 1, revision = "2", text = "https://example.com/b", checked = true},
   {id = "item_c", position = 2, revision = "3", text = "Mixed https://example.com/c and text", checked = false},

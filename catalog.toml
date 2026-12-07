@@ -14,7 +14,7 @@ dependencies = []
 [[plugin]]
 id = "ovestokke/nodus"
 name = "Nodus"
-version = "0.3.0"
+version = "0.3.1"
 author = "ovestokke"
 license = "MIT"
 icon = "notes"
