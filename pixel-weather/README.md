@@ -104,7 +104,7 @@ These steps do not delete saved location or forecast cache files. See below for 
 
 The bundled Linux binaries (`x86_64` and `aarch64`) are built directly in GitHub Actions by [`.github/workflows/sync-pixel-weather.yml`](../.github/workflows/sync-pixel-weather.yml):
 
-1. Open **Actions → Sync Pixel Weather engine → Run workflow** (or run `gh workflow run sync-pixel-weather.yml -f engine_ref=main`).
+1. The workflow checks [`ovestokke/pixel-weather`](https://github.com/ovestokke/pixel-weather) `main` automatically every 6 hours and only rebuilds when a new engine commit is available. You can also trigger it immediately via **Actions → Sync Pixel Weather engine → Run workflow** (or `gh workflow run sync-pixel-weather.yml -f engine_ref=main`).
 2. GitHub builds static musl binaries from [`ovestokke/pixel-weather`](https://github.com/ovestokke/pixel-weather) on native `x86_64` and `aarch64` runners, runs the engine stream check, updates `pixel-weather/bin/` with `SHA256SUMS` and `SOURCE`, validates the catalog and Lua/Python tests, and opens a pull request against `main`.
 3. Merge the pull request to publish the update to all Noctalia users.
 

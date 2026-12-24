@@ -16,6 +16,8 @@ on:
   repository_dispatch:
     types:
       - pixel-weather-engine-updated
+  schedule:
+    - cron: '17 */6 * * *'
   push:
     branches:
       - main
@@ -39,28 +41,57 @@ jobs:
       engine_ref: ${{ steps.resolve.outputs.engine_ref }}
       engine_commit: ${{ steps.resolve.outputs.engine_commit }}
       target_branch: ${{ steps.resolve.outputs.target_branch }}
+      changed: ${{ steps.resolve.outputs.changed }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.target_branch || github.event.client_payload.target_branch || 'main' }}
+          fetch-depth: 1
       - name: Resolve exact engine commit
         id: resolve
         env:
+          EVENT_NAME: ${{ github.event_name }}
           INPUT_ENGINE_REF: ${{ inputs.engine_ref || github.event.client_payload.engine_ref || 'main' }}
           INPUT_TARGET_BRANCH: ${{ inputs.target_branch || github.event.client_payload.target_branch || 'main' }}
         run: |
           set -eu
           engine_ref="$INPUT_ENGINE_REF"
           target_branch="$INPUT_TARGET_BRANCH"
-          git init --quiet engine-ref
-          cd engine-ref
-          git fetch --quiet --depth=1 https://github.com/ovestokke/pixel-weather.git "$engine_ref"
-          engine_commit="$(git rev-parse FETCH_HEAD)"
+          git init --quiet /tmp/engine-ref
+          git -C /tmp/engine-ref fetch --quiet --depth=1 https://github.com/ovestokke/pixel-weather.git "$engine_ref"
+          engine_commit="$(git -C /tmp/engine-ref rev-parse FETCH_HEAD)"
+
+          current_commit=""
+          if [ -f pixel-weather/bin/SOURCE ]; then
+            current_commit="$(sed -n 's/^commit=//p' pixel-weather/bin/SOURCE | head -n 1)"
+          fi
+
+          pending_commit=""
+          if git fetch --quiet --depth=1 origin sync/pixel-weather 2>/dev/null; then
+            pending_commit="$(git show FETCH_HEAD:pixel-weather/bin/SOURCE 2>/dev/null | sed -n 's/^commit=//p' | head -n 1 || true)"
+          fi
+
+          changed=true
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            if [ "$current_commit" = "$engine_commit" ]; then
+              changed=false
+              printf 'Already synced to %s on %s; skipping build.\n' "$engine_commit" "$target_branch"
+            elif [ "$pending_commit" = "$engine_commit" ]; then
+              changed=false
+              printf 'Sync branch already has %s waiting for merge; skipping build.\n' "$engine_commit"
+            fi
+          fi
+
           printf 'engine_ref=%s\n' "$engine_ref" >> "$GITHUB_OUTPUT"
           printf 'engine_commit=%s\n' "$engine_commit" >> "$GITHUB_OUTPUT"
           printf 'target_branch=%s\n' "$target_branch" >> "$GITHUB_OUTPUT"
-          printf 'Resolved ovestokke/pixel-weather (%s) -> %s\n' "$engine_ref" "$engine_commit"
+          printf 'changed=%s\n' "$changed" >> "$GITHUB_OUTPUT"
+          printf 'Resolved ovestokke/pixel-weather (%s) -> %s (changed=%s)\n' "$engine_ref" "$engine_commit" "$changed"
 
   build:
     name: Build Linux ${{ matrix.arch }}
     needs: resolve
+    if: needs.resolve.outputs.changed == 'true'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -104,6 +135,7 @@ jobs:
     needs:
       - resolve
       - build
+    if: needs.resolve.outputs.changed == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
