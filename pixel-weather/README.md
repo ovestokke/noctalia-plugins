@@ -61,7 +61,7 @@ noctalia msg panel-toggle ovestokke/pixel-weather:panel
 
 ## Previews
 
-Static captures from the v0.3.0 Rust engine (512×380, daytime, night snow with holiday lights, and Kelvin HUD):
+Full-panel previews (scene, hourly chart, and seven-day forecast) captured from v0.3.0:
 
 | Fjord (day) | Bryggene (day) | Tjern (day) |
 | --- | --- | --- |
