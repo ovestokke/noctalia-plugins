@@ -1,8 +1,9 @@
 --!nonstrict
--- Rust draws the fjord and pixel HUD. Noctalia owns settings, location and time selection.
-local UA = "PixelWeather/0.1.0 https://github.com/ovestokke/noctalia-plugins"
+-- Rust draws the scene and pixel HUD. Noctalia owns settings, location and time selection.
+local UA = "PixelWeather/0.2.0 (https://github.com/ovestokke/noctalia-plugins)"
 local tr = noctalia.tr
-local place, socketPath, source, status, deadline, ready
+local MOTIFS = {fjord = true, bryggene = true, tjern = true}
+local place, activeMotif, socketPath, source, status, deadline, ready
 local generation, errorText = 0, nil
 local render, start
 local selected, lastStatus, lastDate, lastSavedKey
@@ -55,8 +56,14 @@ local function configValue(key)
   return noctalia.getConfig(key)
 end
 
-local function placeKey(p)
-  return string.format("%.4f,%.4f", p.lat, p.lon)
+local function resolveMotif()
+  local value = trim(configValue("motif"))
+  if MOTIFS[value] then return value end
+  return "fjord"
+end
+
+local function placeKey(p, motif)
+  return string.format("%s:%.4f,%.4f", motif or "fjord", p.lat, p.lon)
 end
 
 local function cachePath()
@@ -64,9 +71,9 @@ local function cachePath()
   return dir and dir .. "/last-status.json"
 end
 
-local function loadCachedStatus(p)
+local function loadCachedStatus(p, motif)
   local cached = readJson(cachePath())
-  if type(cached) ~= "table" or cached.key ~= placeKey(p) then return nil end
+  if type(cached) ~= "table" or cached.key ~= placeKey(p, motif) then return nil end
   if type(cached.saved_at_unix) ~= "number" or math.abs(os.time() - cached.saved_at_unix) > CACHE_TTL_SEC then
     return nil
   end
@@ -81,14 +88,15 @@ local function hasForecastData(snap)
     or (type(snap.daily_samples) == "table" and #snap.daily_samples > 0)
 end
 
-local function saveCachedStatus(p, nextStatus, raw)
+local function saveCachedStatus(p, motif, nextStatus, raw)
   if source ~= "met" or not p or not hasForecastData(nextStatus) then return end
-  local saveKey = placeKey(p) .. ":" .. tostring(raw)
+  local key = placeKey(p, motif)
+  local saveKey = key .. ":" .. tostring(raw)
   if saveKey == lastSavedKey then return end
   local path = cachePath()
   if not path then return end
   local payload = {
-    key = placeKey(p),
+    key = key,
     saved_at_unix = os.time(),
     status = {
       version = 1,
@@ -321,14 +329,14 @@ start = function()
     place, errorText = nil, err
     render(); return
   end
-  place, errorText = resolved, nil
+  place, activeMotif, errorText = resolved, resolveMotif(), nil
   if source ~= "fixture" then source = place.met and not offline() and "met" or "offline" end
-  if source == "met" then status = loadCachedStatus(place) end
+  if source == "met" then status = loadCachedStatus(place, activeMotif) end
   -- The bundled catalog includes its own engine. Source-only checkouts fall back to PATH.
   local bundled = noctalia.pluginDir() .. "/bin/pixel-weather"
   local helper = noctalia.fileExists(bundled) and bundled or "pixel-weather"
   local path = noctalia.getenv("XDG_RUNTIME_DIR") .. "/pixel-weather-" .. noctalia.nowMs() .. "-" .. generation .. ".sock"
-  local args = {helper, path, "fjord", "--lat", tostring(place.lat), "--lon", tostring(place.lon), "--status"}
+  local args = {helper, path, activeMotif, "--lat", tostring(place.lat), "--lon", tostring(place.lon), "--status"}
   if source == "met" then
     table.insert(args, "--met-user-agent"); table.insert(args, UA)
   else
@@ -446,7 +454,7 @@ pollStatus = function(throttled)
   if not pending then panel.setNeedsFrameTick(false) end
   status, lastStatus, lastDate, errorText = nextStatus, raw, today, nil
   selected = confirmed
-  saveCachedStatus(place, nextStatus, raw)
+  saveCachedStatus(place, activeMotif, nextStatus, raw)
   render()
   return true
 end

@@ -84,7 +84,7 @@ def main() -> int:
             fail(f"missing Pixel Weather {kind} entry: {entry_id}")
     labels = json.loads((weather_dir / "translations/en.json").read_text(encoding="utf-8"))
     panel = (weather_dir / "panel.luau").read_text(encoding="utf-8")
-    if f'local UA = "PixelWeather/{weather["version"]} https://github.com/ovestokke/noctalia-plugins"' not in panel:
+    if f'local UA = "PixelWeather/{weather["version"]} (https://github.com/ovestokke/noctalia-plugins)"' not in panel:
         fail("Pixel Weather panel User-Agent version must match plugin.toml version")
     for key in re.findall(r'\btr\("([a-z_]+)"\)', panel):
         if not labels.get(key):

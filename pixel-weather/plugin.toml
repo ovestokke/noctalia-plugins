@@ -1,13 +1,25 @@
 id = "ovestokke/pixel-weather"
 name = "Pixel Weather"
-version = "0.1.0"
+version = "0.2.0"
 plugin_api = 59
 author = "ovestokke"
 license = "MIT"
 dependencies = ["sh", "uname", "xdg-open"]
 tags = ["bar", "panel", "animation", "utility"]
 icon = "cloud"
-description = "Explore hourly and seven-day forecasts from MET Norway in an animated pixel-art fjord."
+description = "Explore hourly and seven-day forecasts from MET Norway in animated pixel-art Norwegian scenes."
+
+[[setting]]
+key = "motif"
+type = "select"
+label_key = "settings.motif.label"
+description_key = "settings.motif.description"
+default = "fjord"
+options = [
+  { value = "fjord", label_key = "settings.motif.options.fjord" },
+  { value = "bryggene", label_key = "settings.motif.options.bryggene" },
+  { value = "tjern", label_key = "settings.motif.options.tjern" },
+]
 
 [[setting]]
 key = "location_name"

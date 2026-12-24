@@ -1,8 +1,17 @@
 {
   "settings": {
+    "motif": {
+      "label": "Scene motif",
+      "description": "Choose the animated pixel-art scene shown in the weather panel.",
+      "options": {
+        "fjord": "Fjord",
+        "bryggene": "Bryggene",
+        "tjern": "Tjern"
+      }
+    },
     "location_name": {
       "label": "Place name",
-      "description": "Optional label shown in the fjord scene. Leave empty to use Noctalia's location or Trondheim."
+      "description": "Optional label shown in the weather scene. Leave empty to use Noctalia's location or Trondheim."
     },
     "latitude": {
       "label": "Latitude",
@@ -34,7 +43,7 @@
   "thu": "Thu",
   "fri": "Fri",
   "sat": "Sat",
-  "starting_scene": "Starting the fjord…",
+  "starting_scene": "Starting the scene…",
   "missing_engine": "Install pixel-weather on Noctalia’s PATH.",
   "start_failed": "Could not start pixel-weather.",
   "no_stream": "No frames received. Check the pixel-weather version.",

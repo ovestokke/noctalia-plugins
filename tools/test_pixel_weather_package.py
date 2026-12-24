@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory() as name:
     assert 'pixel-weather' in (universal / 'catalog.toml').read_text()
     launcher = universal / 'pixel-weather/bin/pixel-weather'
     assert launcher.read_text().endswith('"$@"\n')
-    assert (universal / 'pixel-weather/bin/VERSION').read_text() == '0.1.0\n'
+    assert (universal / 'pixel-weather/bin/VERSION').read_text() == f'{builder.ENGINE}\n'
     assert (universal / 'install.sh').stat().st_mode & 0o111
 
     # Conflicting sources never overwrite the destination.
@@ -177,7 +177,7 @@ esac
          mock.patch.object(syncer, 'PLUGIN', fake_repo / 'pixel-weather'), \
          mock.patch.object(syncer, 'BUNDLE', fake_repo / 'pixel-weather/bin'), \
          mock.patch.object(syncer.subprocess, 'check_output', return_value=''):
-        args = mock.Mock(x86_64=x64, aarch64=arm64, source_repo='ovestokke/pixel-weather', source_ref='v0.1.1', source_commit=commit)
+        args = mock.Mock(release_dir=None, x86_64=x64, aarch64=arm64, source_repo='ovestokke/pixel-weather', source_ref='v0.2.0', source_commit=commit)
         assert syncer.sync_bundle(args) == '0.1.1'
         assert syncer.verify_bundle(fake_repo / 'pixel-weather/bin', expected_version='0.1.1', use_readelf=True) == '0.1.1'
     synced_manifest = tomllib.loads((fake_repo / 'pixel-weather/plugin.toml').read_text(encoding='utf-8'))
@@ -186,8 +186,20 @@ esac
     assert synced_manifest['version'] == '0.1.1' and pw_entry['version'] == '0.1.1'
     assert synced_manifest['dependencies'] == ['sh', 'uname', 'xdg-open']
     assert pw_entry['dependencies'] == ['sh', 'uname', 'xdg-open']
-    assert 'local UA = "PixelWeather/0.1.1 https://github.com/ovestokke/noctalia-plugins"' in (fake_repo / 'pixel-weather/panel.luau').read_text(encoding='utf-8')
+    assert 'local UA = "PixelWeather/0.1.1 (https://github.com/ovestokke/noctalia-plugins)"' in (fake_repo / 'pixel-weather/panel.luau').read_text(encoding='utf-8')
     assert f'commit={commit}\n' in (fake_repo / 'pixel-weather/bin/SOURCE').read_text(encoding='utf-8')
+
+    # Flat --release-dir mode (GitHub Release assets in one directory) must also work.
+    flat_release = root / 'flat-release'
+    make_assets(flat_release, arch='both', version='0.2.0')
+    with mock.patch.object(syncer, 'ROOT', fake_repo), \
+         mock.patch.object(syncer, 'PLUGIN', fake_repo / 'pixel-weather'), \
+         mock.patch.object(syncer, 'BUNDLE', fake_repo / 'pixel-weather/bin'), \
+         mock.patch.object(syncer.subprocess, 'check_output', return_value=''):
+        args = mock.Mock(release_dir=flat_release, x86_64=None, aarch64=None, source_repo='ovestokke/pixel-weather', source_ref='v0.2.0', source_commit=commit)
+        assert syncer.sync_bundle(args) == '0.2.0'
+        assert syncer.verify_bundle(fake_repo / 'pixel-weather/bin', expected_version='0.2.0', use_readelf=True) == '0.2.0'
+    assert 'local UA = "PixelWeather/0.2.0 (https://github.com/ovestokke/noctalia-plugins)"' in (fake_repo / 'pixel-weather/panel.luau').read_text(encoding='utf-8')
 
     # Dynamic ELF binaries and cross-architecture metadata mismatches must be rejected.
     dyn_x64 = root / 'dyn-x86_64'
@@ -197,7 +209,7 @@ esac
          mock.patch.object(syncer, 'BUNDLE', fake_repo / 'pixel-weather/bin'), \
          mock.patch.object(syncer.subprocess, 'check_output', return_value=''):
         try:
-            syncer.sync_bundle(mock.Mock(x86_64=dyn_x64, aarch64=arm64, source_repo='ovestokke/pixel-weather', source_ref='v0.1.1', source_commit=commit))
+            syncer.sync_bundle(mock.Mock(release_dir=None, x86_64=dyn_x64, aarch64=arm64, source_repo='ovestokke/pixel-weather', source_ref='v0.1.1', source_commit=commit))
         except SystemExit as error:
             assert 'dynamic interpreter' in str(error)
         else:
@@ -209,7 +221,7 @@ esac
          mock.patch.object(syncer, 'BUNDLE', fake_repo / 'pixel-weather/bin'), \
          mock.patch.object(syncer.subprocess, 'check_output', return_value=''):
         try:
-            syncer.sync_bundle(mock.Mock(x86_64=x64, aarch64=mismatch_arm, source_repo='ovestokke/pixel-weather', source_ref='v0.1.1', source_commit=commit))
+            syncer.sync_bundle(mock.Mock(release_dir=None, x86_64=x64, aarch64=mismatch_arm, source_repo='ovestokke/pixel-weather', source_ref='v0.1.1', source_commit=commit))
         except SystemExit as error:
             assert 'differs between x86_64 and aarch64' in str(error)
         else:

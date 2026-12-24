@@ -8,7 +8,7 @@ Noctalia v5 plugins maintained by Ove Stokke.
 | --- | --- |
 | [`ovestokke/memos`](memos/) | Capture private Memos notes, browse recent notes, and receive synchronized reminders. |
 | [`ovestokke/nodus`](nodus/) | Experimental Linux client for Nodus notes and checklists. Includes its helper for x86_64 and ARM64; not production-ready. |
-| [`ovestokke/pixel-weather`](pixel-weather/) | Animated fjord with hourly and seven-day forecasts from MET Norway. Includes the static Linux engine for x86_64 and ARM64. |
+| [`ovestokke/pixel-weather`](pixel-weather/) | Animated Norwegian pixel-art weather scenes (Fjord, Bryggene, Tjern) with hourly and seven-day forecasts from MET Norway. Includes the static Linux engine for x86_64 and ARM64. |
 
 ## Install
 

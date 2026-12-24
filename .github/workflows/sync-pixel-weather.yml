@@ -40,6 +40,7 @@ jobs:
     outputs:
       engine_ref: ${{ steps.resolve.outputs.engine_ref }}
       engine_commit: ${{ steps.resolve.outputs.engine_commit }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
       target_branch: ${{ steps.resolve.outputs.target_branch }}
       changed: ${{ steps.resolve.outputs.changed }}
     steps:
@@ -47,7 +48,7 @@ jobs:
         with:
           ref: ${{ inputs.target_branch || github.event.client_payload.target_branch || 'main' }}
           fetch-depth: 1
-      - name: Resolve exact engine commit
+      - name: Resolve exact engine commit and release assets
         id: resolve
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -60,6 +61,27 @@ jobs:
           git init --quiet /tmp/engine-ref
           git -C /tmp/engine-ref fetch --quiet --depth=1 https://github.com/ovestokke/pixel-weather.git "$engine_ref"
           engine_commit="$(git -C /tmp/engine-ref rev-parse FETCH_HEAD)"
+
+          # Check if a published GitHub Release already provides verified binaries for this exact commit.
+          release_tag=""
+          candidate_tag=""
+          if printf '%s' "$engine_ref" | grep -q '^v'; then
+            candidate_tag="$engine_ref"
+          else
+            candidate_tag="$(git ls-remote --tags https://github.com/ovestokke/pixel-weather.git | awk -v sha="$engine_commit" '$1 == sha { ref=$2; sub(/^refs\/tags\//, "", ref); sub(/\^\{\}$/, "", ref); if (ref ~ /^v/) print ref }' | head -n 1 || true)"
+          fi
+          if [ -n "$candidate_tag" ]; then
+            required_ok="$(curl -fsSL "https://api.github.com/repos/ovestokke/pixel-weather/releases/tags/$candidate_tag" 2>/dev/null | python3 -c '
+          import json, sys
+          need = {"SHA256SUMS", "VERSION", "LICENSE", "THIRD-PARTY-NOTICES.txt", "pixel-weather-linux-x86_64", "pixel-weather-linux-aarch64"}
+          data = json.load(sys.stdin)
+          names = {a.get("name") for a in data.get("assets", [])}
+          print("yes" if need.issubset(names) else "no")
+          ' 2>/dev/null || echo no)"
+            if [ "$required_ok" = "yes" ]; then
+              release_tag="$candidate_tag"
+            fi
+          fi
 
           current_commit=""
           if [ -f pixel-weather/bin/SOURCE ]; then
@@ -75,23 +97,24 @@ jobs:
           if [ "$EVENT_NAME" = "schedule" ]; then
             if [ "$current_commit" = "$engine_commit" ]; then
               changed=false
-              printf 'Already synced to %s on %s; skipping build.\n' "$engine_commit" "$target_branch"
+              printf 'Already synced to %s on %s; skipping sync.\n' "$engine_commit" "$target_branch"
             elif [ "$pending_commit" = "$engine_commit" ]; then
               changed=false
-              printf 'Sync branch already has %s waiting for merge; skipping build.\n' "$engine_commit"
+              printf 'Sync branch already has %s waiting for merge; skipping sync.\n' "$engine_commit"
             fi
           fi
 
           printf 'engine_ref=%s\n' "$engine_ref" >> "$GITHUB_OUTPUT"
           printf 'engine_commit=%s\n' "$engine_commit" >> "$GITHUB_OUTPUT"
+          printf 'release_tag=%s\n' "$release_tag" >> "$GITHUB_OUTPUT"
           printf 'target_branch=%s\n' "$target_branch" >> "$GITHUB_OUTPUT"
           printf 'changed=%s\n' "$changed" >> "$GITHUB_OUTPUT"
-          printf 'Resolved ovestokke/pixel-weather (%s) -> %s (changed=%s)\n' "$engine_ref" "$engine_commit" "$changed"
+          printf 'Resolved ovestokke/pixel-weather (%s) -> %s (release=%s, changed=%s)\n' "$engine_ref" "$engine_commit" "${release_tag:-none}" "$changed"
 
   build:
     name: Build Linux ${{ matrix.arch }}
     needs: resolve
-    if: needs.resolve.outputs.changed == 'true'
+    if: needs.resolve.outputs.changed == 'true' && needs.resolve.outputs.release_tag == ''
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -135,7 +158,7 @@ jobs:
     needs:
       - resolve
       - build
-    if: needs.resolve.outputs.changed == 'true'
+    if: always() && needs.resolve.outputs.changed == 'true' && (needs.build.result == 'success' || (needs.resolve.outputs.release_tag != '' && needs.build.result == 'skipped'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -144,11 +167,26 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.target_branch }}
+      - name: Download published release assets
+        if: needs.resolve.outputs.release_tag != ''
+        env:
+          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+        run: |
+          set -eu
+          mkdir -p /tmp/pixel-weather-release
+          base="https://github.com/ovestokke/pixel-weather/releases/download/$RELEASE_TAG"
+          for name in SHA256SUMS VERSION LICENSE THIRD-PARTY-NOTICES.txt pixel-weather-linux-x86_64 pixel-weather-linux-aarch64; do
+            curl -fsSL "$base/$name" -o "/tmp/pixel-weather-release/$name"
+          done
+          cd /tmp/pixel-weather-release
+          sha256sum -c SHA256SUMS
       - uses: actions/download-artifact@v8
+        if: needs.resolve.outputs.release_tag == ''
         with:
           name: pixel-weather-linux-x86_64
           path: /tmp/pixel-weather-parts/x86_64
       - uses: actions/download-artifact@v8
+        if: needs.resolve.outputs.release_tag == ''
         with:
           name: pixel-weather-linux-aarch64
           path: /tmp/pixel-weather-parts/aarch64
@@ -156,14 +194,23 @@ jobs:
         env:
           ENGINE_REF: ${{ needs.resolve.outputs.engine_ref }}
           ENGINE_COMMIT: ${{ needs.resolve.outputs.engine_commit }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
         run: |
           set -eu
-          python3 tools/sync_pixel_weather_bundle.py \
-            --x86-64 /tmp/pixel-weather-parts/x86_64 \
-            --aarch64 /tmp/pixel-weather-parts/aarch64 \
-            --source-repo ovestokke/pixel-weather \
-            --source-ref "$ENGINE_REF" \
-            --source-commit "$ENGINE_COMMIT"
+          if [ -n "$RELEASE_TAG" ]; then
+            python3 tools/sync_pixel_weather_bundle.py \
+              --release-dir /tmp/pixel-weather-release \
+              --source-repo ovestokke/pixel-weather \
+              --source-ref "$RELEASE_TAG" \
+              --source-commit "$ENGINE_COMMIT"
+          else
+            python3 tools/sync_pixel_weather_bundle.py \
+              --x86-64 /tmp/pixel-weather-parts/x86_64 \
+              --aarch64 /tmp/pixel-weather-parts/aarch64 \
+              --source-repo ovestokke/pixel-weather \
+              --source-ref "$ENGINE_REF" \
+              --source-commit "$ENGINE_COMMIT"
+          fi
           version="$(cat pixel-weather/bin/VERSION)"
           test "$(./pixel-weather/bin/pixel-weather --version)" = "pixel-weather $version"
       - name: Validate plugin catalog and tests
@@ -201,7 +248,7 @@ jobs:
           pr_title="chore(pixel-weather): sync Linux engine $version ($short_sha)"
           body_file="/tmp/pixel-weather-pr.md"
           {
-            printf 'Builds and bundles the static Linux (`x86_64` and `aarch64`) Pixel Weather engine directly in GitHub Actions so users can install `ovestokke/pixel-weather` through Noctalia without compiling Rust.\n\n'
+            printf 'Syncs the static Linux (`x86_64` and `aarch64`) Pixel Weather engine in GitHub Actions so users can install `ovestokke/pixel-weather` through Noctalia without compiling Rust.\n\n'
             printf -- '- **Engine repo:** `ovestokke/pixel-weather`\n'
             printf -- '- **Engine ref:** `%s`\n' "$ENGINE_REF"
             printf -- '- **Engine commit:** https://github.com/ovestokke/pixel-weather/commit/%s\n' "$ENGINE_COMMIT"

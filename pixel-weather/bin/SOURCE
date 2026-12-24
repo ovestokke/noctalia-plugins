@@ -1,4 +1,4 @@
 repo=ovestokke/pixel-weather
-ref=main
-commit=d912ffca679e9de4fb53151a09ce4b47ad285841
-version=0.1.0
+ref=v0.2.0
+commit=77c0318b47ca57216aa118ca89784d650a685812
+version=0.2.0

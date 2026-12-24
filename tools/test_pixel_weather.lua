@@ -40,12 +40,24 @@ local function click(label) assert(find(tree,'button',label),label).onClick() en
 host, disk, cfg, offline = {}, {}, {}, false
 dofile('pixel-weather/panel.luau')
 
--- Default: Trondheim fallback, offline until met_consent is enabled in plugin settings, no footer.
+-- Default: fjord motif, Trondheim fallback, offline until met_consent is enabled, no footer.
 onOpen(''); onFrameTick()
-assert(argv[1]=='pixel-weather' and argv[#argv-3]=='--hud-locale' and argv[#argv-2]=='en')
-assert(argv[5]=='63.4305' and argv[7]=='10.3951' and argv[9]=='--offline')
+assert(argv[1]=='pixel-weather' and argv[3]=='fjord' and argv[#argv-3]=='--hud-locale' and argv[#argv-2]=='en')
+assert(argv[4]=='--lat' and argv[5]=='63.4305' and argv[6]=='--lon' and argv[7]=='10.3951' and argv[9]=='--offline')
 assert(find(tree,'pixelStream',nil))
 assert(#tree.children == 4 and not find(tree,'button','location'))
+
+-- Motif setting selects bryggene or tjern, restarts on config change, and falls back to fjord on unknown values.
+cfg = {motif='bryggene'}
+onConfigChanged(); onFrameTick()
+assert(argv[3]=='bryggene')
+cfg = {motif='tjern'}
+onConfigChanged(); onFrameTick()
+assert(argv[3]=='tjern')
+cfg = {motif='invalid-scene'}
+onConfigChanged(); onFrameTick()
+assert(argv[3]=='fjord')
+cfg = {}
 
 -- IPC "location" opens Noctalia's plugin settings and closes the panel.
 openedSettings, closedPanel = false, false
@@ -158,11 +170,18 @@ disk[argv[2]..'.json'] = {
 }
 update(); onClose()
 local savedCache = disk['/data/last-status.json']
-assert(type(savedCache) == 'table' and savedCache.key == '60.3900,5.3200')
+assert(type(savedCache) == 'table' and savedCache.key == 'fjord:60.3900,5.3200')
 onOpen('')
 assert(tree.children[2].props.fill == theme.surface and tree.children[4].props.fill == theme.surface)
 assert(find(tree.children[2], 'label', 'temperature'))
 assert(#tree.children[4].children == 2)
+-- Switching motif must not reuse another motif's cached theme/status.
+cfg = {motif='bryggene', location_name='Bergen', latitude='60.39', longitude='5.32', met_consent=true}
+onConfigChanged()
+assert(argv[3] == 'bryggene' and tree.children[2].props.fill == '#162736' and #tree.children[4].children == 0)
+onClose()
+cfg = {motif='fjord', location_name='Bergen', latitude='60.39', longitude='5.32', met_consent=true}
+onOpen('')
 -- Engine initially publishes state="loading" with empty arrays; cached forecast must stay visible
 -- and fast frame-tick polling must keep running until live data lands.
 disk[argv[2]..'.json'] = {source='met', version=1, state='loading', hourly={}, daily_samples={}}

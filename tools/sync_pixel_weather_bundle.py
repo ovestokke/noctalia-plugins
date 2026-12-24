@@ -144,8 +144,8 @@ def update_plugin_files(version: str) -> None:
     panel_path = PLUGIN / "panel.luau"
     panel_text = panel_path.read_text(encoding="utf-8")
     panel_text, ua_cnt = re.subn(
-        r'^local UA = "PixelWeather/[^ ]+ https://github\.com/ovestokke/noctalia-plugins"$',
-        f'local UA = "PixelWeather/{version} https://github.com/ovestokke/noctalia-plugins"',
+        r'^local UA = "PixelWeather/[^ ]+ \(?https://github\.com/ovestokke/noctalia-plugins\)?"$',
+        f'local UA = "PixelWeather/{version} (https://github.com/ovestokke/noctalia-plugins)"',
         panel_text,
         count=1,
         flags=re.MULTILINE,
@@ -156,7 +156,11 @@ def update_plugin_files(version: str) -> None:
 
 
 def sync_bundle(args: argparse.Namespace) -> str:
-    assets_by_arch = {"x86_64": args.x86_64.resolve(), "aarch64": args.aarch64.resolve()}
+    if getattr(args, "release_dir", None):
+        rel = args.release_dir.resolve()
+        assets_by_arch = {"x86_64": rel, "aarch64": rel}
+    else:
+        assets_by_arch = {"x86_64": args.x86_64.resolve(), "aarch64": args.aarch64.resolve()}
     if args.source_commit and not COMMIT_RE.fullmatch(args.source_commit):
         raise SystemExit("--source-commit must be a 40-character lowercase hex SHA")
 
@@ -228,6 +232,7 @@ def sync_bundle(args: argparse.Namespace) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="verify an existing pixel-weather/bin bundle")
+    parser.add_argument("--release-dir", type=Path, help="flat directory containing both architectures and SHA256SUMS")
     parser.add_argument("--x86-64", type=Path, help="directory containing the x86_64 engine artifacts")
     parser.add_argument("--aarch64", type=Path, help="directory containing the aarch64 engine artifacts")
     parser.add_argument("--source-repo", default="ovestokke/pixel-weather", help="upstream engine repository")
@@ -241,8 +246,8 @@ def main() -> int:
         print(f"Pixel Weather bundle verified ({version}).")
         return 0
 
-    if not args.x86_64 or not args.aarch64:
-        parser.error("provide --x86-64 and --aarch64 (or use --check)")
+    if not args.release_dir and (not args.x86_64 or not args.aarch64):
+        parser.error("provide --release-dir, or both --x86-64 and --aarch64 (or use --check)")
 
     version = sync_bundle(args)
     print(f"Pixel Weather bundle synced ({version}) into pixel-weather/bin.")

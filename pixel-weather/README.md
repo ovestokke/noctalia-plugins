@@ -1,6 +1,6 @@
 # Pixel Weather
 
-Watch the light and weather change over a pixel-art fjord. Select an hour to see the forecast for that time, or check the next seven days below the scene.
+Watch the light, seasons, and weather change over animated Norwegian pixel-art scenes — **Fjord**, **Bryggene**, or **Tjern**. Below −4 °C the water freezes over (quiet ice on the fjord, skaters on Nidelva by Bryggene, roe deer on the frozen tarn), and from 20 December to 4 January seasonal holiday lights appear. Select an hour to preview the forecast for that time, or check the next seven days below the scene.
 
 ## Plugin
 
@@ -64,7 +64,8 @@ Times use your system time zone. The daily row starts tomorrow and shows a repre
 
 Configure Pixel Weather under **Settings → Plugins → Pixel Weather**:
 
-- **Place name** (`location_name`): optional label shown in the fjord scene.
+- **Scene motif** (`motif`): choose between **Fjord** (`fjord`, default), **Bryggene** (`bryggene`), and **Tjern** (`tjern`). Changing the motif restarts the scene stream immediately.
+- **Place name** (`location_name`): optional label shown in the weather scene.
 - **Latitude** (`latitude`) and **Longitude** (`longitude`): decimal coordinates for your location, or leave both empty to follow Noctalia's system location (with Trondheim as fallback).
 - **Enable MET Norway forecasts** (`met_consent`): turn this on after reviewing the [MET API terms](https://api.met.no/doc/TermsOfService) to fetch forecasts. Leave it off for local sun and moon positions only.
 
