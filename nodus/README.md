@@ -29,7 +29,7 @@ Requirements:
 If `secret-tool` is missing, install it with `sudo pacman -Syu --needed libsecret` on Arch / EndeavourOS, or `sudo apt install libsecret-tools` on Debian / Ubuntu. Installing this command does not start a keyring service; use your desktop's keyring. Noctalia and the helper run as your desktop user.
 
 1. Add this repository as a Noctalia plugin source (see the [repository install instructions](../README.md#install)). Install and enable **Nodus** from the catalog, then add its bar widget.
-2. Under **Settings → Plugins → Nodus**, set the server address, for example `https://nodus.vstokke.com`.
+2. Under **Settings → Plugins → Nodus**, set the server address, for example `https://nodus.example.com`.
 3. In Nodus Web, create a short-lived pairing code.
 4. Open the Nodus panel and select **Pair device**. A terminal opens automatically. Enter the code there; it is visible as you type. Lowercase letters are converted to uppercase automatically. You do not need to type any commands.
 5. Notes load automatically after successful pairing. Press Enter to close the terminal. The panel's gear button returns to connection setup.
