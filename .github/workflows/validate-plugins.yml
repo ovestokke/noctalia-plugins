@@ -43,6 +43,7 @@ jobs:
           assert tomllib.loads((dest / 'catalog.toml').read_text()) == {'plugin': [entry]}
           PY
           if sh tools/stage_pixel_weather_source.sh "$dest"; then exit 1; fi
+          python3 tools/test_pixel_weather_package.py
 
       - name: Set up Go for Nodus development checks
         uses: actions/setup-go@v6

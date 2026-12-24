@@ -10,6 +10,7 @@ end})
 panel = {render=function(t) tree=t end, setWantsSecondTicks=noop, setNeedsFrameTick=function(v) ticks=v end}
 noctalia = {
   pluginDataDir=function() return '/data' end, tr=identity,
+  pluginDir=function() return '/plugin path' end,
   commandExists=function(name) return name=='pixel-weather' end,
   getSetting=function(k) if k=='location' then return host end; return offline end,
   getenv=function() return '/run' end, nowMs=function() return clock end,
@@ -123,4 +124,8 @@ assert(not find(tree,'button',consent));click('use_offline');assert(disk[key].me
 host={latitude=62,longitude=11}; disk={};onOpen('');assert(argv[5]=='62' and argv[7]=='11' and argv[9]=='--offline');onClose()
 noctalia.commandExists=function() return false end
 argv=nil;onOpen('fixture');assert(not argv and not ticks and find(tree,'label','missing_engine'));onClose()
-print('Pixel Weather panel: offline, manual, lookup, consent, forecast, weekly DST and fixture checks passed')
+disk['/plugin path/bin/pixel-weather']=true
+noctalia.commandExists=function() error('bundled engine must not search PATH') end
+onOpen('fixture');onFrameTick()
+assert(argv[1]=='/plugin path/bin/pixel-weather' and argv[9]=='--fixture' and find(tree,'pixelStream',nil));onClose()
+print('Pixel Weather panel: standalone, offline, manual, lookup, consent, forecast, weekly DST and fixture checks passed')

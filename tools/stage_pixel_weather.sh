@@ -16,8 +16,7 @@ fi
 mkdir -p "$plugin/bin" "$plugin/translations"
 sed -e 's/"pixel-weather", //' -e 's|ovestokke/pixel-weather"|ovestokke/pixel-weather-test"|'  -e 's/^name = "Pixel Weather"/name = "Pixel Weather (Rust test)"/' pixel-weather/plugin.toml > "$plugin/plugin.toml"
 sed 's|ovestokke/pixel-weather:panel|ovestokke/pixel-weather-test:panel|' pixel-weather/bar.luau > "$plugin/bar.luau"
-sed -e 's|local helper = "pixel-weather"|local helper = noctalia.pluginDir() .. "/bin/pixel-weather"|' \
-    -e 's/noctalia.commandExists(helper)/noctalia.fileExists(helper)/' pixel-weather/panel.luau > "$plugin/panel.luau"
+cp pixel-weather/panel.luau "$plugin/"
 cp pixel-weather/translations/en.json "$plugin/translations/"
 install -m 755 "$engine" "$plugin/bin/pixel-weather.new"
 mv "$plugin/bin/pixel-weather.new" "$plugin/bin/pixel-weather"

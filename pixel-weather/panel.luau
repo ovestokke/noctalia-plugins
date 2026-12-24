@@ -355,7 +355,9 @@ start = function()
   stop()
   draft, errorText = nil, nil
   if source ~= "fixture" then source = place.met and not offline() and "met" or "offline" end
-  local helper = "pixel-weather"
+  -- The standalone catalog includes its own engine. The source-only edition uses PATH.
+  local bundled = noctalia.pluginDir() .. "/bin/pixel-weather"
+  local helper = noctalia.fileExists(bundled) and bundled or "pixel-weather"
   local path = noctalia.getenv("XDG_RUNTIME_DIR") .. "/pixel-weather-" .. noctalia.nowMs() .. "-" .. generation .. ".sock"
   local args = {helper, path, "fjord", "--lat", tostring(place.lat), "--lon", tostring(place.lon), "--status"}
   if source == "met" then
@@ -366,7 +368,7 @@ start = function()
   table.insert(args, "--hud-locale"); table.insert(args, "en")
   table.insert(args, "--place-label")
   table.insert(args, place.name)
-  if not noctalia.commandExists(helper) then
+  if helper ~= bundled and not noctalia.commandExists(helper) then
     errorText = tr("missing_engine")
   elseif not noctalia.runAsync(args) then
     errorText = tr("start_failed")
