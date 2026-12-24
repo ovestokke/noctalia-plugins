@@ -30,7 +30,7 @@ pixel-weather --version
 
 Check that the commands report `$HOME/.local/bin/pixel-weather` and `pixel-weather 0.1.0`. Noctalia must also have `$HOME/.local/bin` on its `PATH`. If you change your desktop session's `PATH`, sign out and back in before enabling the plugin. If you already have the matching engine source, you can instead run `cargo install --locked --path . --root "$HOME/.local"` from that checkout.
 
-### 2. Add the release branch as a local source
+### 2. Create a Pixel Weather source
 
 Pixel Weather 0.1.0 is on the `pixel-weather-v0.1.0` branch, not `main`. Check existing sources first:
 
@@ -38,19 +38,22 @@ Pixel Weather 0.1.0 is on the `pixel-weather-v0.1.0` branch, not `main`. Check e
 noctalia msg plugins source list
 ```
 
-**Stop if the Python prototype is active.** It uses the same `ovestokke/pixel-weather` ID. Do not register a second copy or overwrite its directory. This checkout also lists Memos and Nodus. If you already use those plugins from another source, use a separate Noctalia profile for testing to avoid duplicate IDs.
+**Stop if another source provides `ovestokke/pixel-weather`.** The Python prototype uses the same ID. Do not register a second copy or overwrite the prototype's directory.
 
-Clone the branch into a new directory. Keep the checkout in place while the source is registered:
+Clone the branch, then copy just Pixel Weather into a new directory. The staging script creates a one-plugin catalog, refuses to overwrite an existing destination and runs Noctalia's linter if available. It does not install the engine or register a source. Your existing Memos and Nodus sources can stay in place.
 
 ```sh
+checkout="$HOME/.local/share/noctalia-plugins-pixel-weather-v0.1.0"
+dest="$HOME/.local/share/pixel-weather-v010"
 git clone --branch pixel-weather-v0.1.0 --single-branch \
-  https://github.com/ovestokke/noctalia-plugins \
-  "$HOME/.local/share/noctalia-plugins-pixel-weather-v0.1.0" &&
-noctalia msg plugins source add pixel-weather-v010 path \
-  "$HOME/.local/share/noctalia-plugins-pixel-weather-v0.1.0"
+  https://github.com/ovestokke/noctalia-plugins "$checkout" &&
+sh "$checkout/tools/stage_pixel_weather_source.sh" "$dest" &&
+noctalia msg plugins source add pixel-weather-v010 path "$dest"
 ```
 
-Once the catalog is available, enable Pixel Weather and check the sample forecast:
+### 3. Enable and test
+
+Keep the staged directory in place. Once the catalog is available, enable Pixel Weather and check the sample forecast:
 
 ```sh
 noctalia msg plugins enable ovestokke/pixel-weather
@@ -84,14 +87,16 @@ noctalia msg panel-open ovestokke/pixel-weather:panel fixture
 
 ## Update and uninstall
 
-Noctalia does not fetch Git changes for a `path` source. To refresh this branch, run:
+Noctalia reads a copy, not the Git checkout. To prepare an update without changing the running plugin:
 
 ```sh
-git -C "$HOME/.local/share/noctalia-plugins-pixel-weather-v0.1.0" pull --ff-only &&
-noctalia msg plugins update pixel-weather-v010
+checkout="$HOME/.local/share/noctalia-plugins-pixel-weather-v0.1.0"
+dest="$HOME/.local/share/pixel-weather-v010"
+git -C "$checkout" pull --ff-only &&
+sh "$checkout/tools/stage_pixel_weather_source.sh" "$dest.new"
 ```
 
-The engine is installed separately. Check the required version above before updating it.
+After staging succeeds, close the panel and disable the plugin. Rename `pixel-weather-v010` to an unused backup name, then rename `pixel-weather-v010.new` to `pixel-weather-v010` in the same directory. Run `noctalia msg plugins update pixel-weather-v010` and enable the plugin again. The engine is installed separately; check the required version before updating it.
 
 To uninstall, remove the widget from your bar if you added it, close the panel and disable the plugin:
 
@@ -99,7 +104,7 @@ To uninstall, remove the widget from your bar if you added it, close the panel a
 noctalia msg plugins disable ovestokke/pixel-weather
 ```
 
-If no other plugins use this checkout, run `noctalia msg plugins source remove pixel-weather-v010`. You can then delete the clone if it contains no local work. Leave unrelated sources in place.
+Run `noctalia msg plugins source remove pixel-weather-v010`. You can then delete the staged directory and the separate clone if they contain no local work. Leave unrelated sources in place.
 
 If you installed the engine with the command above and no other application needs it, run:
 
@@ -113,7 +118,7 @@ These steps do not target saved location or forecast cache files. See below for 
 
 - The first location suggestion comes from Noctalia's local settings or location cache, with Trondheim as a fallback. The plugin stores the name, coordinates and forecast consent in `place.json` in its data directory.
 - **Search** sends the place name to `https://api.noctalia.dev/geocode`. **Suggest via IP** asks `https://api.noctalia.dev/geolocate` to estimate your location from your IP address. Neither runs automatically. Offline mode disables both and prevents new forecast requests.
-- With consent, the engine sends coordinates rounded to four decimal places to `api.met.no` for Locationforecast and caches responses under `$XDG_CACHE_HOME/pixel-weather` (default `~/.cache/pixel-weather`). Disabling forecasts does not erase existing cache files.
+- With consent, the engine sends coordinates truncated to four decimal places to `api.met.no` for Locationforecast and caches responses under `$XDG_CACHE_HOME/pixel-weather` (default `~/.cache/pixel-weather`). Disabling forecasts does not erase existing cache files.
 - Noctalia launches `pixel-weather` with the location as command-line arguments. The engine sends frames to the native pixel stream and exchanges status and hour selections via temporary files beside its socket in `$XDG_RUNTIME_DIR`. Closing the panel disconnects the stream and stops rendering. The bar widget runs no engine of its own.
 
 Forecast data: [MET Norway](https://www.met.no/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Pixel Weather rounds values and summarizes forecast samples. See the [MET API terms](https://api.met.no/doc/TermsOfService).

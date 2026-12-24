@@ -32,6 +32,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y lua5.4
           TZ=Europe/Oslo lua5.4 tools/test_pixel_weather.lua
+          dest="$RUNNER_TEMP/Pixel Weather"
+          sh tools/stage_pixel_weather_source.sh "$dest"
+          diff -r pixel-weather "$dest/pixel-weather"
+          python3 - "$dest" <<'PY'
+          import pathlib, sys, tomllib
+          dest = pathlib.Path(sys.argv[1])
+          catalog = tomllib.loads(pathlib.Path('catalog.toml').read_text())
+          entry = next(p for p in catalog['plugin'] if p['id'] == 'ovestokke/pixel-weather')
+          assert tomllib.loads((dest / 'catalog.toml').read_text()) == {'plugin': [entry]}
+          PY
+          if sh tools/stage_pixel_weather_source.sh "$dest"; then exit 1; fi
 
       - name: Set up Go for Nodus development checks
         uses: actions/setup-go@v6
