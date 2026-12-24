@@ -6,13 +6,13 @@ Noctalia v5 plugins maintained by Ove Stokke.
 
 | Plugin | Description |
 | --- | --- |
+| [`ovestokke/pixel-weather`](pixel-weather/) | Animated Norwegian pixel-art weather scenes (**Fjord**, **Bryggene**, **Tjern**) with hourly and seven-day MET Norway forecasts. Includes prebuilt static Linux binaries for `x86_64` and `aarch64`. |
 | [`ovestokke/memos`](memos/) | Capture private Memos notes, browse recent notes, and receive synchronized reminders. |
-| [`ovestokke/nodus`](nodus/) | Experimental Linux client for Nodus notes and checklists. Includes its helper for x86_64 and ARM64; not production-ready. |
-| [`ovestokke/pixel-weather`](pixel-weather/) | Animated Norwegian pixel-art weather scenes (Fjord, Bryggene, Tjern) with hourly and seven-day forecasts from MET Norway. Includes the static Linux engine for x86_64 and ARM64. |
+| [`ovestokke/nodus`](nodus/) | Experimental Linux client for Nodus notes and checklists with a bundled helper for `x86_64` and `aarch64`. |
 
 ## Install
 
-Add this repository as a Noctalia git source, then enable the plugins you want:
+Add this repository as a Noctalia Git source, then enable the plugins you want:
 
 ```sh
 noctalia msg plugins source add ovestokke git \
@@ -20,37 +20,29 @@ noctalia msg plugins source add ovestokke git \
 noctalia msg plugins enable ovestokke/pixel-weather
 ```
 
-For **Pixel Weather**, no Rust toolchain, local build, or separate engine install is needed once the `main` branch has been synced by GitHub Actions. If you previously installed an older prototype or local test source with the same `ovestokke/pixel-weather` ID, disable and remove that source first.
+No Rust, Go, or local build is required. The prebuilt Linux binaries for Pixel Weather and Nodus are built in GitHub Actions and shipped directly on `main`.
 
-For **Memos**, enable `ovestokke/memos` from the same source:
+- **Pixel Weather**: add the `bar` widget from Noctalia's bar editor, then open **Settings → Plugins → Pixel Weather** to pick a scene motif (**Fjord**, **Bryggene**, or **Tjern**), set a location (or follow Noctalia's location), and turn on MET Norway forecasts. See [`pixel-weather/README.md`](pixel-weather/README.md).
+- **Memos**: enable `ovestokke/memos`, add its bar widget, set your Memos URL in plugin settings, and save an access token in the panel. See [`memos/README.md`](memos/README.md).
+- **Nodus**: enable `ovestokke/nodus`, add its bar widget, set your server in plugin settings, and pair the device in the panel. See [`nodus/README.md`](nodus/README.md).
 
-```sh
-noctalia msg plugins enable ovestokke/memos
-```
+## Update
 
-Add the Memos bar widget from Noctalia's widget picker. Under **Settings → Plugins → Memos**, configure the Memos instance URL. Open the plugin panel's settings view to save a personal access token locally.
-
-Noctalia updates custom git sources automatically when plugin auto-updates are enabled. To update this source manually:
+Noctalia updates Git sources automatically when auto-updates are enabled. To update manually:
 
 ```sh
 noctalia msg plugins update ovestokke
 ```
 
-To use Nodus, enable `ovestokke/nodus` from the same catalog and add its bar widget. Set the server under **Settings → Plugins → Nodus**, then select **Pair device** in its panel. No clone, Go installation or helper build is needed.
-
-See [`memos/README.md`](memos/README.md), [`nodus/README.md`](nodus/README.md), and [`pixel-weather/README.md`](pixel-weather/README.md) for setup, security details, tests, and current limitations.
-
 ## Local development
 
-Add the repository root as a path source:
+Add a local checkout as a `path` source:
 
 ```sh
 noctalia msg plugins source add ovestokke-dev path /path/to/noctalia-plugins
-noctalia msg plugins enable ovestokke/memos
-# Nodus uses its bundled helper; pair through the plugin panel:
-noctalia msg plugins enable ovestokke/nodus
-# Pixel Weather requires pixel-weather 0.1.0 on Noctalia's PATH:
 noctalia msg plugins enable ovestokke/pixel-weather
+noctalia msg plugins enable ovestokke/memos
+noctalia msg plugins enable ovestokke/nodus
 ```
 
-Noctalia expects `catalog.toml` at the repository root and each plugin in its own subdirectory.
+Noctalia reads `catalog.toml` at the repository root and loads each plugin from its subdirectory.
