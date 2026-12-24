@@ -10,6 +10,16 @@ Noctalia v5 plugins maintained by Ove Stokke.
 | [`ovestokke/memos`](memos/) | Capture private Memos notes, browse recent notes, and receive synchronized reminders. |
 | [`ovestokke/nodus`](nodus/) | Experimental Linux client for Nodus notes and checklists with a bundled helper for `x86_64` and `aarch64`. |
 
+### Pixel Weather previews
+
+| Fjord | Bryggene | Tjern |
+| --- | --- | --- |
+| ![Fjord animated preview](docs/pixel-weather/fjord.gif) | ![Bryggene animated preview](docs/pixel-weather/bryggene.gif) | ![Tjern animated preview](docs/pixel-weather/tjern.gif) |
+
+| Bryggene (night snow) | Fjord (Kelvin) |
+| --- | --- |
+| ![Bryggene night snow](docs/pixel-weather/bryggene-snow.png) | ![Fjord in Kelvin](docs/pixel-weather/fjord-kelvin.png) |
+
 ## Install
 
 Add this repository as a Noctalia Git source, then enable the plugins you want:

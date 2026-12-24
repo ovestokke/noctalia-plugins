@@ -4,6 +4,10 @@ Animated Norwegian pixel-art weather scenes for Noctalia, backed by live astrono
 
 Choose between three scenes — **Fjord** (with sailboat and kayaker), **Bryggene** (with walkers on Gamle Bybro, animated birds, and chimney smoke at `<= 6 °C`), and **Tjern** (with a daytime pair of swimming ducks). Below −4 °C the water freezes over (quiet ice on the fjord, skaters on Nidelva by Bryggene, roe deer on the frozen tarn), and from 20 December to 4 January seasonal Christmas lights appear. Click any hour bar to preview the sky and forecast for that hour, or scan the next seven days below.
 
+| Fjord | Bryggene | Tjern |
+| --- | --- | --- |
+| ![Fjord animated preview](../docs/pixel-weather/fjord.gif) | ![Bryggene animated preview](../docs/pixel-weather/bryggene.gif) | ![Tjern animated preview](../docs/pixel-weather/tjern.gif) |
+
 ## Plugin
 
 | Field | Value |
@@ -54,6 +58,18 @@ noctalia msg panel-toggle ovestokke/pixel-weather:panel
 - Warm bars show relative hourly temperature and blue bars show precipitation in mm/h; the header shows the active hour's temperature and precipitation.
 - Click any hour bar to preview that hour in the scene without making new network requests. Click **Back to now** to return to the current hour.
 - The seven-day row starts tomorrow and shows daily low/high temperatures (in °C or K) and a representative weather icon in your local time zone.
+
+## Previews
+
+Static captures from the v0.3.0 Rust engine (512×380, daytime, night snow with holiday lights, and Kelvin HUD):
+
+| Fjord (day) | Bryggene (day) | Tjern (day) |
+| --- | --- | --- |
+| ![Fjord daytime](../docs/pixel-weather/fjord.png) | ![Bryggene daytime](../docs/pixel-weather/bryggene.png) | ![Tjern daytime](../docs/pixel-weather/tjern.png) |
+
+| Bryggene (night snow) | Fjord (Kelvin) |
+| --- | --- |
+| ![Bryggene night snow](../docs/pixel-weather/bryggene-snow.png) | ![Fjord in Kelvin](../docs/pixel-weather/fjord-kelvin.png) |
 
 ## Settings
 
