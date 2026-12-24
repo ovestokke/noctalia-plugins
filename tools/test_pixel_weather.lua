@@ -144,6 +144,47 @@ os.time=realTime
 offline=true;update();assert(argv[9]=='--offline');onClose()
 offline=false;onOpen('fixture');assert(argv[9]=='--fixture');onFrameTick();onClose()
 
+-- Cached hourly + daily forecast and theme render immediately on reopen (0 ms),
+-- never bleed into another location, offline mode, or fixture mode, and refresh on first frame tick.
+cfg = {location_name='Bergen', latitude='60.39', longitude='5.32', met_consent=true}
+onOpen(''); onFrameTick()
+local nowSec = os.time()
+disk[argv[2]..'.json'] = {
+  source='met', version=1, state='fresh', weather=current, hourly={current, future}, theme=theme,
+  daily_samples={
+    {forecast_at_unix=nowSec + 86400, temperature_c=1, symbol_code='clearsky_day'},
+    {forecast_at_unix=nowSec + 2 * 86400, temperature_c=4, symbol_code='rain'},
+  },
+}
+update(); onClose()
+local savedCache = disk['/data/last-status.json']
+assert(type(savedCache) == 'table' and savedCache.key == '60.3900,5.3200')
+onOpen('')
+assert(tree.children[2].props.fill == theme.surface and tree.children[4].props.fill == theme.surface)
+assert(find(tree.children[2], 'label', 'temperature'))
+assert(#tree.children[4].children == 2)
+-- Live engine status written before/with socket is picked up on the very first frame tick (no 1s wait).
+local freshTheme = {surface='#112233',raised='#223344',foreground='#ffffff',muted='#cccccc',
+  temperature='#ffaa55',precipitation='#55ccff',selection='#ffeeaa',divider='#334455'}
+disk[argv[2]..'.json'] = {source='met', version=1, state='fresh', weather=current, hourly={current, future}, theme=freshTheme}
+onFrameTick()
+assert(not ticks and tree.children[2].props.fill == freshTheme.surface)
+onClose()
+-- A different location must not show Bergen's cached forecast.
+cfg = {location_name='Oslo', latitude='59.91', longitude='10.75', met_consent=true}
+onOpen('')
+assert(tree.children[2].props.fill == '#162736' and #tree.children[4].children == 0)
+onClose()
+-- Offline and fixture modes must never show cached MET forecasts.
+cfg = {location_name='Bergen', latitude='60.39', longitude='5.32', met_consent=false}
+onOpen('')
+assert(tree.children[2].props.fill == '#162736' and #tree.children[4].children == 0)
+onClose()
+cfg = {location_name='Bergen', latitude='60.39', longitude='5.32', met_consent=true}
+onOpen('fixture')
+assert(tree.children[2].props.fill == '#162736' and #tree.children[4].children == 0)
+onClose()
+
 -- Host location fallback when coordinates in plugin settings are left empty.
 host={latitude=62,longitude=11}; disk={}; cfg={}; onOpen('')
 assert(argv[5]=='62' and argv[7]=='11' and argv[9]=='--offline'); onClose()

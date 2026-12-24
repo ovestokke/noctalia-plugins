@@ -5,8 +5,9 @@ local tr = noctalia.tr
 local place, socketPath, source, status, deadline, ready
 local generation, errorText = 0, nil
 local render, start
-local selected, lastStatus, lastDate
-local pending, pollStatus
+local selected, lastStatus, lastDate, lastSavedKey
+local pending, awaitingLive, pollStatus
+local CACHE_TTL_SEC = 6 * 3600
 
 local function text(value, props)
   props = props or {}
@@ -54,6 +55,54 @@ local function configValue(key)
   return noctalia.getConfig(key)
 end
 
+local function placeKey(p)
+  return string.format("%.4f,%.4f", p.lat, p.lon)
+end
+
+local function cachePath()
+  local dir = noctalia.pluginDataDir()
+  return dir and dir .. "/last-status.json"
+end
+
+local function loadCachedStatus(p)
+  local cached = readJson(cachePath())
+  if type(cached) ~= "table" or cached.key ~= placeKey(p) then return nil end
+  if type(cached.saved_at_unix) ~= "number" or math.abs(os.time() - cached.saved_at_unix) > CACHE_TTL_SEC then
+    return nil
+  end
+  local snap = cached.status
+  if type(snap) ~= "table" or snap.version ~= 1 or snap.source ~= "met" then return nil end
+  return snap
+end
+
+local function saveCachedStatus(p, nextStatus, raw)
+  if source ~= "met" or not p then return end
+  local hasForecast = (type(nextStatus.hourly) == "table" and #nextStatus.hourly > 0)
+    or (type(nextStatus.daily_samples) == "table" and #nextStatus.daily_samples > 0)
+  if not hasForecast then return end
+  local saveKey = placeKey(p) .. ":" .. tostring(raw)
+  if saveKey == lastSavedKey then return end
+  local path = cachePath()
+  if not path then return end
+  local payload = {
+    key = placeKey(p),
+    saved_at_unix = os.time(),
+    status = {
+      version = 1,
+      source = "met",
+      state = nextStatus.state,
+      weather = nextStatus.weather,
+      hourly = nextStatus.hourly,
+      daily_samples = nextStatus.daily_samples,
+      theme = nextStatus.theme,
+    },
+  }
+  local encoded = noctalia.json.encode(payload)
+  if encoded and noctalia.writeFile(path .. ".tmp", encoded) and noctalia.renameFile(path .. ".tmp", path) then
+    lastSavedKey = saveKey
+  end
+end
+
 local function resolvePlace()
   local customName = trim(configValue("location_name"))
   local latText = trim(configValue("latitude"))
@@ -94,7 +143,7 @@ local function stop()
   panel.setNeedsFrameTick(false)
   panel.setWantsSecondTicks(false)
   socketPath, ready, status = nil, false, nil
-  selected, lastStatus, lastDate, pending = nil, nil, nil, nil
+  selected, lastStatus, lastDate, pending, awaitingLive = nil, nil, nil, nil, nil
   panel.render(ui.box({})) -- disconnect the producer before changing locations
 end
 
@@ -269,6 +318,7 @@ start = function()
   end
   place, errorText = resolved, nil
   if source ~= "fixture" then source = place.met and not offline() and "met" or "offline" end
+  if source == "met" then status = loadCachedStatus(place) end
   -- The bundled catalog includes its own engine. Source-only checkouts fall back to PATH.
   local bundled = noctalia.pluginDir() .. "/bin/pixel-weather"
   local helper = noctalia.fileExists(bundled) and bundled or "pixel-weather"
@@ -287,7 +337,9 @@ start = function()
   elseif not noctalia.runAsync(args) then
     errorText = tr("start_failed")
   else
-    socketPath, deadline = path, noctalia.nowMs() + 2500
+    local now = noctalia.nowMs()
+    socketPath, deadline = path, now + 2500
+    awaitingLive = {nextRead = 0, expires = now + 2500}
     panel.setNeedsFrameTick(true)
   end
   render()
@@ -310,53 +362,78 @@ end
 
 function onFrameTick()
   if not socketPath then return end
-  if ready then
-    if pending then pollStatus() end
+  if not ready then
+    ready = noctalia.fileExists(socketPath)
+    if not ready then
+      if noctalia.nowMs() < deadline then return end
+      panel.setNeedsFrameTick(false)
+      awaitingLive = nil
+      errorText = tr("no_stream")
+      render()
+      return
+    end
+    panel.setWantsSecondTicks(true)
+    if not pollStatus(true) then render() end
+    if not pending and not awaitingLive then panel.setNeedsFrameTick(false) end
     return
   end
-  ready = noctalia.fileExists(socketPath)
-  if not ready and noctalia.nowMs() < deadline then return end
-  panel.setNeedsFrameTick(false)
-  if ready then panel.setWantsSecondTicks(true) else errorText = tr("no_stream") end
-  render()
+  if pending or awaitingLive then
+    pollStatus(true)
+  else
+    panel.setNeedsFrameTick(false)
+  end
 end
 
-pollStatus = function()
+pollStatus = function(throttled)
   local now = noctalia.nowMs()
   local expired = pending and now >= pending.expires
   if expired then
     pending = nil
-    panel.setNeedsFrameTick(false)
   elseif pending then
-    if now < pending.nextRead then return end
+    if throttled and now < pending.nextRead then return false end
     pending.nextRead = now + 16
+  elseif awaitingLive then
+    if now >= awaitingLive.expires then
+      awaitingLive = nil
+      if not pending then panel.setNeedsFrameTick(false) end
+    elseif throttled and now < awaitingLive.nextRead then
+      return false
+    else
+      awaitingLive.nextRead = now + 16
+    end
   end
+  if not pending and not awaitingLive then panel.setNeedsFrameTick(false) end
   local raw = noctalia.readFile(socketPath .. ".json")
   local today = os.date("%Y-%m-%d")
   -- The old status may still match after a rapid A → B → A. Don't treat it
   -- as a new acknowledgement. On timeout reconcile even an unchanged file.
-  if not expired and raw and raw == lastStatus and today == lastDate then return end
+  if not expired and raw and raw == lastStatus and today == lastDate then return false end
   local nextStatus = raw and noctalia.json.decode(raw)
   if type(nextStatus) ~= "table" or nextStatus.version ~= 1 or nextStatus.source ~= source then
     if expired then
       selected = status and status.selected_at_unix or nil
       errorText = tr("unconfirmed")
       render()
+      return true
     elseif not status and now > deadline + 2500 and not errorText then
       errorText = tr("no_data")
       render()
+      return true
     end
-    return
+    return false
   end
   local confirmed = type(nextStatus.selected_at_unix) == "number" and nextStatus.selected_at_unix or nil
   if pending then
-    if confirmed ~= pending.target then return end
+    if confirmed ~= pending.target then return false end
     pending = nil
-    panel.setNeedsFrameTick(false)
   end
+  awaitingLive = nil
+  if not pending then panel.setNeedsFrameTick(false) end
   status, lastStatus, lastDate, errorText = nextStatus, raw, today, nil
   selected = confirmed
+  saveCachedStatus(place, nextStatus, raw)
   render()
+  return true
 end
 
 function update()
