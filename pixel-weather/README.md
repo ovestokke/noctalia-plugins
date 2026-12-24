@@ -1,8 +1,8 @@
 # Pixel Weather
 
-A weather plugin for Noctalia that renders live pixel-art scenes with real sun and moon lighting and forecasts from [MET Norway](https://www.met.no/).
+Pixel-art weather panel for Noctalia, with sun and moon lighting for your coordinates and optional forecasts from [MET Norway](https://www.met.no/).
 
-It ships with three Norwegian scenes: Fjord (sailboat and kayaker), Bryggene (Trondheim wharves, Gamle Bybro with walkers, birds, and chimney smoke below 6 °C), and Tjern (forest tarn with ducks during the day). When the temperature drops to −4 °C or below, the water freezes over, adding skaters on Nidelva and a roe deer on the tarn. Between 20 December and 4 January, Christmas lights appear in each scene.
+Three Norwegian scenes are included: Fjord (sailboat and kayaker), Bryggene (Trondheim wharves, Gamle Bybro with walkers, birds, and chimney smoke at 6 °C or below), and Tjern (forest tarn with ducks during the day). At −4 °C or below, the water freezes: ice covers the fjord, skaters appear on Nidelva, and a roe deer stands on the tarn. From 20 December to 4 January, Christmas lights appear in each scene.
 
 | Fjord | Bryggene | Tjern |
 | --- | --- | --- |
@@ -39,9 +39,14 @@ noctalia msg plugins update ovestokke
 noctalia msg plugins enable ovestokke/pixel-weather
 ```
 
-Add the Pixel Weather widget in Noctalia's bar editor. Open Settings → Plugins → Pixel Weather to pick a scene, set your location if you want to override Noctalia's, and turn on MET Norway forecasts.
+Then finish setup in Noctalia:
 
-To try the panel with bundled sample data and no network calls:
+1. Add the Pixel Weather widget in Noctalia's bar editor.
+2. Open Settings → Plugins → Pixel Weather.
+3. Choose a scene motif and optionally set your coordinates.
+4. Turn on MET Norway forecasts if you want live weather data.
+
+To try the panel with sample data and no network calls:
 
 ```sh
 noctalia msg panel-open ovestokke/pixel-weather:panel fixture
@@ -55,7 +60,7 @@ Click the cloud icon in your bar to open the dropdown panel, or run:
 noctalia msg panel-toggle ovestokke/pixel-weather:panel
 ```
 
-The scene shows the place name, current temperature, and wind speed and direction. Below it, warm bars show hourly temperatures and blue bars show precipitation in mm/h. Click any hour to preview that time in the scene without making new requests, and click Back to now to return. The bottom row shows the next seven days in your local time zone.
+The scene shows the place name, current temperature, and wind speed and direction. Below it, warm bars show hourly temperatures and blue bars show precipitation in mm/h. Click any hour bar to preview that time without a network request. Click Back to now to return to the current hour. The bottom row shows the next seven days in your local time zone.
 
 ## Previews
 
@@ -71,9 +76,9 @@ The scene shows the place name, current temperature, and wind speed and directio
 
 All options live under Settings → Plugins → Pixel Weather:
 
-| Setting | Key | Notes |
+| Setting | Key | Details |
 | --- | --- | --- |
-| Scene motif | `motif` | `fjord` (default), `bryggene`, or `tjern`. Changing it restarts the scene right away. |
+| Scene motif | `motif` | `fjord` (default), `bryggene`, or `tjern`. Changing this setting restarts the scene. |
 | Temperature unit | `temp_unit` | `c` for Celsius (default) or `k` for Kelvin. Used in the scene, bar widget, hourly chart, and seven-day row. |
 | Place name | `location_name` | Optional label shown in the scene. |
 | Latitude and longitude | `latitude`, `longitude` | Decimal coordinates such as `63.4305` and `10.3951`. Leave both blank to follow Noctalia's location setting, with Trondheim as fallback. |
@@ -89,7 +94,7 @@ noctalia msg panel-open ovestokke/pixel-weather:panel fixture
 
 ## Update and uninstall
 
-Update the source manually at any time (or let Noctalia auto-update it):
+Update the source manually, or let Noctalia auto-update it:
 
 ```sh
 noctalia msg plugins update ovestokke
@@ -109,9 +114,9 @@ noctalia msg plugins source remove ovestokke
 
 ## Notes
 
-- When `latitude` and `longitude` are empty, Pixel Weather reads Noctalia's own location setting or cache and falls back to Trondheim. It never runs an automatic IP lookup.
-- With MET forecasts turned on, the engine sends coordinates rounded to four decimal places to `api.met.no` (Locationforecast 2.0 `compact`) and caches responses in `$XDG_CACHE_HOME/pixel-weather` (default `~/.cache/pixel-weather`). The plugin also saves the latest display snapshot in `last-status.json` inside its plugin data directory so the hourly and weekly bars draw immediately when you reopen the dropdown.
-- Closing the panel stops the engine process. The bar widget does not run a background process.
+- When `latitude` and `longitude` are blank, Pixel Weather reads Noctalia's location setting or cache and falls back to Trondheim. It never runs an automatic IP lookup.
+- When MET forecasts are on, the engine sends coordinates rounded to four decimal places to `api.met.no` (Locationforecast 2.0 `compact`) and caches responses in `$XDG_CACHE_HOME/pixel-weather` (default `~/.cache/pixel-weather`). The plugin also saves the latest display snapshot in `last-status.json` inside its plugin data directory so hourly and weekly bars appear right away when you reopen the dropdown.
+- Closing the panel stops the engine process. The bar widget runs no background process.
 - Linux binaries (`x86_64` and `aarch64`) are synced from [`ovestokke/pixel-weather`](https://github.com/ovestokke/pixel-weather) by [`.github/workflows/sync-pixel-weather.yml`](../.github/workflows/sync-pixel-weather.yml).
 
 Forecast data comes from [MET Norway](https://www.met.no/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and is subject to the [MET API terms](https://api.met.no/doc/TermsOfService).
