@@ -35,4 +35,4 @@ description = "Explore hourly and seven-day forecasts from MET Norway in an anim
 deprecated = false
 plugin_api = 59
 tags = ["bar", "panel", "animation", "utility"]
-dependencies = ["pixel-weather", "xdg-open"]
+dependencies = ["sh", "uname", "xdg-open"]
