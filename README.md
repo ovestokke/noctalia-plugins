@@ -1,16 +1,14 @@
 # Noctalia plugins
 
-Noctalia v5 plugins maintained by Ove Stokke.
+Noctalia v5 plugins by Ove Stokke.
 
 ## Plugins
 
-| Plugin | Description |
+| Plugin | What it does |
 | --- | --- |
-| [`ovestokke/pixel-weather`](pixel-weather/) | Animated Norwegian pixel-art weather scenes (**Fjord**, **Bryggene**, **Tjern**) with hourly and seven-day MET Norway forecasts. Includes prebuilt static Linux binaries for `x86_64` and `aarch64`. |
-| [`ovestokke/memos`](memos/) | Capture private Memos notes, browse recent notes, and receive synchronized reminders. |
-| [`ovestokke/nodus`](nodus/) | Experimental Linux client for Nodus notes and checklists with a bundled helper for `x86_64` and `aarch64`. |
-
-### Pixel Weather previews
+| [`ovestokke/pixel-weather`](pixel-weather/) | Pixel-art weather scenes (Fjord, Bryggene, Tjern) with hourly and seven-day MET Norway forecasts. Bundles static Linux binaries for `x86_64` and `aarch64`. |
+| [`ovestokke/memos`](memos/) | Capture private Memos notes, browse recent notes, and get synchronized reminders. |
+| [`ovestokke/nodus`](nodus/) | Experimental Linux client for Nodus notes and checklists, with a bundled helper for `x86_64` and `aarch64`. |
 
 | Fjord | Bryggene | Tjern |
 | --- | --- | --- |
@@ -22,7 +20,7 @@ Noctalia v5 plugins maintained by Ove Stokke.
 
 ## Install
 
-Add this repository as a Noctalia Git source, then enable the plugins you want:
+Add this repository as a Noctalia Git source and enable the plugins you want:
 
 ```sh
 noctalia msg plugins source add ovestokke git \
@@ -30,15 +28,13 @@ noctalia msg plugins source add ovestokke git \
 noctalia msg plugins enable ovestokke/pixel-weather
 ```
 
-No Rust, Go, or local build is required. The prebuilt Linux binaries for Pixel Weather and Nodus are built in GitHub Actions and shipped directly on `main`.
+You do not need Rust, Go, or a local build step. The Linux binaries for Pixel Weather and Nodus are built in GitHub Actions and checked into `main`.
 
-- **Pixel Weather**: add the `bar` widget from Noctalia's bar editor, then open **Settings → Plugins → Pixel Weather** to pick a scene motif (**Fjord**, **Bryggene**, or **Tjern**), set a location (or follow Noctalia's location), and turn on MET Norway forecasts. See [`pixel-weather/README.md`](pixel-weather/README.md).
-- **Memos**: enable `ovestokke/memos`, add its bar widget, set your Memos URL in plugin settings, and save an access token in the panel. See [`memos/README.md`](memos/README.md).
-- **Nodus**: enable `ovestokke/nodus`, add its bar widget, set your server in plugin settings, and pair the device in the panel. See [`nodus/README.md`](nodus/README.md).
+See [`pixel-weather/README.md`](pixel-weather/README.md), [`memos/README.md`](memos/README.md), and [`nodus/README.md`](nodus/README.md) for settings and details for each plugin.
 
 ## Update
 
-Noctalia updates Git sources automatically when auto-updates are enabled. To update manually:
+Noctalia updates custom Git sources automatically when auto-updates are on. To update by hand:
 
 ```sh
 noctalia msg plugins update ovestokke
@@ -55,4 +51,4 @@ noctalia msg plugins enable ovestokke/memos
 noctalia msg plugins enable ovestokke/nodus
 ```
 
-Noctalia reads `catalog.toml` at the repository root and loads each plugin from its subdirectory.
+Noctalia reads `catalog.toml` from the repository root and loads each plugin from its own directory.
