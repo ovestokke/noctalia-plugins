@@ -20,7 +20,7 @@ Three Norwegian scenes are included: Fjord (sailboat and kayaker), Bryggene (Tro
 - Noctalia with plugin API 59 on Linux (`x86_64` or `aarch64`)
 - `sh`, `uname`, and `xdg-open`
 
-The Rust engine from [`ovestokke/pixel-weather`](https://github.com/ovestokke/pixel-weather) is built in GitHub Actions and bundled in `pixel-weather/bin/`. You do not need Rust or Cargo to install it.
+The Rust engine lives in its own repository ([`ovestokke/pixel-weather`](https://github.com/ovestokke/pixel-weather)) so it can be built, tested, and released independently. GitHub Actions bundles the static Linux binaries into `pixel-weather/bin/` here, so Noctalia users do not need Rust or Cargo.
 
 ## Install
 
