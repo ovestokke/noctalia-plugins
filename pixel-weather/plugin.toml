@@ -9,6 +9,34 @@ tags = ["bar", "panel", "animation", "utility"]
 icon = "cloud"
 description = "Explore hourly and seven-day forecasts from MET Norway in an animated pixel-art fjord."
 
+[[setting]]
+key = "location_name"
+type = "string"
+label_key = "settings.location_name.label"
+description_key = "settings.location_name.description"
+default = ""
+
+[[setting]]
+key = "latitude"
+type = "string"
+label_key = "settings.latitude.label"
+description_key = "settings.latitude.description"
+default = ""
+
+[[setting]]
+key = "longitude"
+type = "string"
+label_key = "settings.longitude.label"
+description_key = "settings.longitude.description"
+default = ""
+
+[[setting]]
+key = "met_consent"
+type = "bool"
+label_key = "settings.met_consent.label"
+description_key = "settings.met_consent.description"
+default = false
+
 [[widget]]
 id = "bar"
 entry = "bar.luau"
@@ -16,9 +44,10 @@ entry = "bar.luau"
 [[panel]]
 id = "panel"
 entry = "panel.luau"
-# 512×380 scene with HUD, 126 px timeline, 84 px week, 40 px footer and host padding.
+# 512×380 scene with HUD, 126 px timeline, 84 px week and host padding.
 width = 540
-height = 658
+height = 618
+placement = "attached"
+position = "auto"
+open_near_click = true
 keyboard_focus = "on_demand"
-placement = "floating"
-position = "center"

@@ -1,25 +1,32 @@
 -- Run from the repository root with Lua 5.4+. Never launches a helper or uses the network.
-local tree, argv, request, disk, host, offline
+local tree, argv, disk, host, cfg, offline
 local clock, ticks, reads = 100, false, 0
-local key = '/data/place.json'
+local openedSettings, closedPanel = false, false
 local function noop() end
 local function identity(v) return v end
 ui = setmetatable({}, {__index = function(_, kind)
   return function(props, children) return {kind=kind, props=props, children=children or {}} end
 end})
-panel = {render=function(t) tree=t end, setWantsSecondTicks=noop, setNeedsFrameTick=function(v) ticks=v end}
+panel = {
+  render=function(t) tree=t end,
+  close=function() closedPanel=true end,
+  setWantsSecondTicks=noop,
+  setNeedsFrameTick=function(v) ticks=v end,
+}
 noctalia = {
   pluginDataDir=function() return '/data' end, tr=identity,
   pluginDir=function() return '/plugin path' end,
   commandExists=function(name) return name=='pixel-weather' end,
   getSetting=function(k) if k=='location' then return host end; return offline end,
+  getConfig=function(k) return cfg[k] end,
+  openSettings=function() openedSettings=true end,
   getenv=function() return '/run' end, nowMs=function() return clock end,
   fileExists=function(p) return disk[p] ~= nil end, readFile=function(p) reads=reads+1; return disk[p] end,
   writeFile=function(p,v) disk[p]=v; return true end,
   renameFile=function(p,q) disk[q]=disk[p]; disk[p]=nil; return true end,
   runAsync=function(args) argv=args; disk[args[2]]=true; return true end,
-  http=function(req,cb) request={url=req.url,done=cb}; return true end,
-  json={encode=identity,decode=identity}, string={trim=identity,urlEncode=identity},
+  json={encode=identity,decode=identity},
+  string={trim=function(s) return (s:gsub('^%s+', ''):gsub('%s+$', '')) end, urlEncode=identity},
 }
 local function find(node,kind,label)
   if node.kind==kind and (node.props.text==label or node.props.placeholder==label) then return node.props end
@@ -29,29 +36,42 @@ local function find(node,kind,label)
   end
 end
 local function click(label) assert(find(tree,'button',label),label).onClick() end
-local function fill(label,value) assert(find(tree,'input',label),label).onChange(value) end
-local consent='accept'
-host, disk, offline = {}, {}, false
+
+host, disk, cfg, offline = {}, {}, {}, false
 dofile('pixel-weather/panel.luau')
+
+-- Default: Trondheim fallback, offline until met_consent is enabled in plugin settings, no footer.
 onOpen(''); onFrameTick()
 assert(argv[1]=='pixel-weather' and argv[#argv-3]=='--hud-locale' and argv[#argv-2]=='en')
-assert(argv[5]=='63.4305' and argv[7]=='10.3951' and argv[9]=='--offline' and not request)
+assert(argv[5]=='63.4305' and argv[7]=='10.3951' and argv[9]=='--offline')
 assert(find(tree,'pixelStream',nil))
-click('location'); fill('place_name','Oslo'); click(consent)
-assert(not disk[key] and argv[9]=='--offline')
-fill('latitude','91');click(consent);assert(not disk[key])
-fill('latitude','59,91');fill('longitude','10.75');click('save_offline')
+assert(#tree.children == 4 and not find(tree,'button','location'))
+
+-- IPC "location" opens Noctalia's plugin settings and closes the panel.
+openedSettings, closedPanel = false, false
+onOpen('location')
+assert(openedSettings and closedPanel)
+
+-- Invalid coordinates in settings report an error without launching the engine.
+argv = nil
+cfg = {location_name='Oslo', latitude='91', longitude='10.75', met_consent=true}
+onOpen('')
+assert(not argv and find(tree,'label','invalid_coordinates'))
+
+-- Decimal comma coordinates without MET consent stay offline.
+cfg = {location_name='Oslo', latitude='59,91', longitude='10.75', met_consent=false}
+onOpen(''); onFrameTick()
 assert(argv[5]=='59.91' and argv[7]=='10.75' and argv[9]=='--offline')
-onFrameTick();click('location'); click('ip_lookup');local late=request.done
-click('cancel');late({ok=true,status=200,body={city='Wrong',lat=0,lng=0}});onFrameTick()
 assert(argv[#argv-1]=='--place-label' and argv[#argv]=='Oslo')
-click('location');fill('place_name','Bergen');click('search')
-assert(request.url=='https://api.noctalia.dev/geocode?city=Bergen')
-request.done({ok=true,status=200,body={name='Bergen',lat=60.39,lng=5.32}})
-click(consent);assert(argv[9]=='--met-user-agent' and argv[10]:find('https://') and argv[5]=='60.39')
-onFrameTick();disk[argv[2]..'.json']={source='met',version=1,state='fresh',weather={temperature_c=7,wind_mps=2,precipitation_mm_per_hour=0,forecast_at_unix=1}}
-update();assert(argv[#argv]=='Bergen' and find(tree,'label','precipitation 0.0 mm/h'))
+
+-- Enabling met_consent in settings switches to MET and updates live via onConfigChanged.
+cfg = {location_name='Bergen', latitude='60.39', longitude='5.32', met_consent=true}
+onConfigChanged(); onFrameTick()
+assert(argv[9]=='--met-user-agent' and argv[10]:find('https://') and argv[5]=='60.39' and argv[#argv]=='Bergen')
+disk[argv[2]..'.json']={source='met',version=1,state='fresh',weather={temperature_c=7,wind_mps=2,precipitation_mm_per_hour=0,forecast_at_unix=1}}
+update();assert(find(tree,'label','precipitation 0.0 mm/h'))
 assert(not find(tree,'label','Bergen') and not find(tree,'label','7°'))
+
 local path, original = argv[2], argv
 local current = disk[path..'.json'].weather
 local future = {temperature_c=-3,wind_mps=6.5,wind_from_deg=315,precipitation_mm_per_hour=2,forecast_at_unix=10801}
@@ -96,7 +116,8 @@ assert(tree.children[2].props.fill=='#162736' and tree.children[4].props.fill=='
 hourClick(10801);assert(disk[path..'.hour']=='10801')
 clock=clock+600;onFrameTick();assert(not ticks and find(tree,'label','pick_hour'))
 forecast(current,{current});assert(find(tree,'label','temperature') and not find(tree,'label','7.0 °C'))
--- Spring and autumn clock changes: do not shift midnight or fill in missing days.
+
+-- Spring and autumn clock changes: do not shift midnight, fill in missing days, or render -0°.
 local realTime = os.time
 for _,date in ipairs({{3,28},{10,24}}) do
   local function at(day, hour)
@@ -107,25 +128,31 @@ for _,date in ipairs({{3,28},{10,24}}) do
     return {forecast_at_unix=at(day,hour),temperature_c=temp,symbol_code=code}
   end
   disk[path..'.json']={source='met',version=1,state='fresh',weather=current,hourly={current,future},theme=theme,
-    daily_samples={sample(0,23,31,'fog'),sample(1,0,-4,'clearsky_night'),sample(1,12,6,'fair_day'),
+    daily_samples={sample(0,23,31,'fog'),sample(1,0,-0.5,'clearsky_night'),sample(1,12,6,'fair_day'),
       sample(1,23,2,'heavyrainandthunder_night'),sample(7,12,1,'snowshowers_day'),sample(8,0,27,'rain')}}
   local command=disk[path..'.hour'];update()
   local cells=tree.children[4].children
-  assert(cells[1].children[2].props.color==theme.selection and find(cells[1],'label','-4°').color==theme.muted)
+  assert(cells[1].children[2].props.color==theme.selection and find(cells[1],'label','0°').color==theme.muted)
+  assert(not find(cells[1],'label','-0°'))
   assert(#cells==2 and cells[1].props.key==os.date('%Y-%m-%d',at(1,12)))
   assert(cells[1].children[2].props.name=='weather-cloud-lightning' and cells[2].children[2].props.name=='weather-cloud-snow')
-  assert(find(cells[1],'label','-4°') and find(cells[1],'label','6°'))
+  assert(find(cells[1],'label','0°') and find(cells[1],'label','6°'))
   assert(disk[path..'.hour']==command and argv==original)
 end
 os.time=realTime
+
 offline=true;update();assert(argv[9]=='--offline');onClose()
-offline=false;onOpen('fixture');assert(argv[9]=='--fixture');onFrameTick();click('location')
-assert(not find(tree,'button',consent));click('use_offline');assert(disk[key].met);onClose()
-host={latitude=62,longitude=11}; disk={};onOpen('');assert(argv[5]=='62' and argv[7]=='11' and argv[9]=='--offline');onClose()
+offline=false;onOpen('fixture');assert(argv[9]=='--fixture');onFrameTick();onClose()
+
+-- Host location fallback when coordinates in plugin settings are left empty.
+host={latitude=62,longitude=11}; disk={}; cfg={}; onOpen('')
+assert(argv[5]=='62' and argv[7]=='11' and argv[9]=='--offline'); onClose()
+
+-- Missing engine fallback vs bundled engine.
 noctalia.commandExists=function() return false end
 argv=nil;onOpen('fixture');assert(not argv and not ticks and find(tree,'label','missing_engine'));onClose()
 disk['/plugin path/bin/pixel-weather']=true
 noctalia.commandExists=function() error('bundled engine must not search PATH') end
 onOpen('fixture');onFrameTick()
 assert(argv[1]=='/plugin path/bin/pixel-weather' and argv[9]=='--fixture' and find(tree,'pixelStream',nil));onClose()
-print('Pixel Weather panel: standalone, offline, manual, lookup, consent, forecast, weekly DST and fixture checks passed')
+print('Pixel Weather panel: settings, dropdown, offline, consent, forecast, weekly DST and fixture checks passed')

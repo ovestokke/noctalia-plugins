@@ -1,11 +1,10 @@
 --!nonstrict
--- Rust draws the fjord and pixel HUD. Noctalia owns consent, location and time selection.
-local TERMS = "https://api.met.no/doc/TermsOfService"
+-- Rust draws the fjord and pixel HUD. Noctalia owns settings, location and time selection.
 local UA = "PixelWeather/0.1.0 https://github.com/ovestokke/noctalia-plugins"
 local tr = noctalia.tr
 local place, socketPath, source, status, deadline, ready
-local draft, generation, errorText, busy = nil, 0, nil, false
-local render, start, editPlace
+local generation, errorText = 0, nil
+local render, start
 local selected, lastStatus, lastDate
 local pending, pollStatus
 
@@ -20,12 +19,13 @@ local function button(title, action, variant)
   return ui.button({text = title, onClick = action, controlSize = "sm", variant = variant or "ghost"})
 end
 
-local function link(title, url)
-  return button(title, function() noctalia.runAsync({"xdg-open", url}) end)
-end
-
 local function offline()
   return noctalia.getSetting("shell.offline_mode") == true
+end
+
+local function trim(value)
+  if type(value) ~= "string" then return "" end
+  return noctalia.string.trim(value)
 end
 
 local function number(value)
@@ -35,7 +35,7 @@ end
 local function location(name, lat, lon)
   lat, lon = number(lat), number(lon)
   if not (lat and lon and math.abs(lat) <= 90 and math.abs(lon) <= 180) then return nil end
-  name = type(name) == "string" and noctalia.string.trim(name) or ""
+  name = trim(name)
   if name == "" then name = string.format("%.4f, %.4f", lat, lon) end
   return {name = name, lat = lat, lon = lon}
 end
@@ -49,32 +49,44 @@ local function readJson(path)
   return nil
 end
 
-local function settingsPath()
-  local dir = noctalia.pluginDataDir()
-  return dir and dir .. "/place.json"
+local function configValue(key)
+  if type(noctalia.getConfig) ~= "function" then return nil end
+  return noctalia.getConfig(key)
 end
 
-local function initialPlace()
-  local saved = readJson(settingsPath())
-  local chosen = saved and location(saved.name, saved.lat, saved.lon)
-  if chosen then
-    chosen.met = saved.met == true
-    return chosen
+local function resolvePlace()
+  local customName = trim(configValue("location_name"))
+  local latText = trim(configValue("latitude"))
+  local lonText = trim(configValue("longitude"))
+  local met = configValue("met_consent") == true
+
+  if latText ~= "" or lonText ~= "" then
+    local configured = location(customName, latText, lonText)
+    if not configured then
+      return nil, tr("invalid_coordinates")
+    end
+    configured.met = met
+    return configured, nil
   end
-  -- A local suggestion only. Never turn on the host's automatic IP lookup.
+
+  -- Fall back to Noctalia's local settings or location cache. Never trigger an automatic IP lookup.
+  local chosen = nil
   local host = noctalia.getSetting("location") or {}
   local auto = host.auto_locate == true
   local address = host.address or ""
   local cache = noctalia.getenv("XDG_CACHE_HOME") or noctalia.expandPath("~/.cache")
   local cached = readJson(cache .. "/noctalia/location.json")
   if cached and cached.auto_locate == auto and (auto or (address ~= "" and cached.address == address)) then
-    chosen = location(cached.name, cached.latitude, cached.longitude)
+    chosen = location(customName ~= "" and customName or cached.name, cached.latitude, cached.longitude)
   end
   if not chosen and not auto and address == "" then
-    chosen = location(nil, host.latitude, host.longitude)
+    chosen = location(customName, host.latitude, host.longitude)
   end
-  if chosen then chosen.hint = tr("suggestion"); return chosen end
-  return {name = "Trondheim", lat = 63.4305, lon = 10.3951, hint = tr("default_location")}
+  if not chosen then
+    chosen = {name = customName ~= "" and customName or "Trondheim", lat = 63.4305, lon = 10.3951}
+  end
+  chosen.met = met
+  return chosen, nil
 end
 
 local function stop()
@@ -85,101 +97,6 @@ local function stop()
   selected, lastStatus, lastDate, pending = nil, nil, nil, nil
   panel.render(ui.box({})) -- disconnect the producer before changing locations
 end
-
-local function save(live)
-  local nextPlace = location(draft.name, draft.lat, draft.lon)
-  if not nextPlace then
-    errorText = tr("invalid_coordinates")
-    render(); return
-  end
-  if nextPlace.name ~= draft.originalName and nextPlace.lat == draft.originalLat and nextPlace.lon == draft.originalLon then
-    errorText = tr("changed_name")
-    render(); return
-  end
-  if source == "fixture" then place = nextPlace; start(); return end
-  if live and offline() then render(); return end
-  nextPlace.met = live
-  local path = settingsPath()
-  if not path or not noctalia.writeFile(path .. ".tmp", noctalia.json.encode(nextPlace))
-      or not noctalia.renameFile(path .. ".tmp", path) then
-    errorText = tr("save_failed")
-    render(); return
-  end
-  place = nextPlace
-  start()
-end
-
-local function lookup(ip)
-  if busy or offline() then return end
-  local query = noctalia.string.trim(draft.name)
-  if not ip and query == "" then errorText = tr("missing_name"); render(); return end
-  local url = "https://api.noctalia.dev/" .. (ip and "geolocate" or "geocode?city=" .. noctalia.string.urlEncode(query))
-  local token = generation
-  busy, errorText = true, nil
-  render()
-  local function done(response)
-    if token ~= generation then return end
-    busy = false
-    local data = response.ok and response.status == 200 and noctalia.json.decode(response.body)
-    local found = type(data) == "table" and location(data.city or data.name, data.lat, data.lng)
-    if found then
-      draft = found
-      draft.originalName, draft.originalLat, draft.originalLon = found.name, found.lat, found.lon
-      generation = generation + 1 -- reset the host's uncontrolled input fields
-    else
-      errorText = tr("not_found")
-    end
-    render()
-  end
-  if not noctalia.http({url = url}, done) then done({ok = false}) end
-end
-
-local function editor()
-  local function field(key, placeholder)
-    return ui.input({key = key .. generation, value = tostring(draft[key]), placeholder = placeholder,
-      enabled = not busy, flexGrow = 1, controlSize = "sm", onChange = function(value)
-        draft[key] = value
-      end})
-  end
-  local search = {field("name", tr("place_name"))}
-  if not offline() and not busy then
-    table.insert(search, button(tr("search"), function() lookup(false) end, "secondary"))
-    table.insert(search, button(tr("ip_lookup"), function() lookup(true) end, "secondary"))
-  end
-  local children = {
-    ui.row({align = "center"}, {text(tr("location"), {fontSize = 20, fontWeight = "bold", flexGrow = 1}), button(tr("cancel"), start)}),
-    text(tr("place_name")),
-    ui.row({gap = 8}, search),
-    ui.label({text = tr(offline() and "lookup_offline" or "lookup_privacy"), fontSize = 12, maxLines = 2}),
-    text(tr("coordinates")),
-    ui.row({gap = 8}, {field("lat", tr("latitude")), field("lon", tr("longitude"))}),
-    text(errorText or tr(busy and "searching" or "verify"), {color = errorText and "error" or "on_surface_variant"}),
-    ui.separator({}),
-  }
-  if not busy then
-    if source == "fixture" or offline() then
-      table.insert(children, text(tr(source == "fixture" and "fixture_notice" or "offline")))
-      table.insert(children, button(tr("use_offline"), function() save(false) end, "secondary"))
-    else
-      table.insert(children, ui.label({text = tr("met_privacy"), maxLines = 2}))
-      table.insert(children, link(tr("terms"), TERMS))
-      table.insert(children, button(tr("accept"), function() save(true) end, "primary"))
-      table.insert(children, button(tr("save_offline"), function() save(false) end, "secondary"))
-    end
-  end
-  return ui.column({gap = 12, width = 512}, children)
-end
-
-editPlace = function()
-  stop()
-  draft = location(place.name, place.lat, place.lon)
-  draft.originalName, draft.originalLat, draft.originalLon = place.name, place.lat, place.lon
-  busy, errorText = false, nil
-  render()
-end
-
-local states = {disabled = tr("disabled"), fixture = tr("fixture"), loading = tr("loading"),
-  fresh = "MET", cached = tr("cached"), stale = tr("stale"), unavailable = tr("unavailable")}
 
 local function valid(w)
   return type(w) == "table" and type(w.temperature_c) == "number" and type(w.wind_mps) == "number"
@@ -218,7 +135,7 @@ end
 local function timeline(hours, w, theme)
   local warm, cool, ink = theme.temperature, theme.precipitation, theme.selection
   if #hours == 0 then
-    local hint = tr(source == "offline" and "enable" or "no_hours")
+    local hint = errorText or tr(source == "offline" and "enable" or "no_hours")
     return ui.column({height = 126, justify = "center", align = "center", fill = theme.surface}, {
       text(valid(w) and string.format("%s %.1f mm/h", tr("precipitation"), w.precipitation_mm_per_hour) or hint, {color = theme.muted})})
   end
@@ -249,10 +166,10 @@ local function timeline(hours, w, theme)
         ui.box({height = 3, width = width, fill = active and ink or theme.surface}),
       }))
   end
-  local when = selected and os.date("%d.%m  %H:%M", selected) or tr(valid(w) and "now" or "pick_hour")
+  local when = errorText or (selected and os.date("%d.%m  %H:%M", selected) or tr(valid(w) and "now" or "pick_hour"))
   return ui.column({height = 126, gap = 6, paddingV = 6, fill = theme.surface}, {
     ui.row({height = 32, paddingH = 12, align = "center", gap = 16}, {
-      text(when, {fontSize = 15, fontWeight = "semibold", color = theme.foreground, flexGrow = 1}),
+      text(when, {fontSize = 15, fontWeight = "semibold", color = errorText and "error" or theme.foreground, flexGrow = 1}),
       text(tr("temperature"), {color = warm}),
       text(valid(w) and string.format("%.1f mm/h", w.precipitation_mm_per_hour) or tr("precipitation"), {color = cool}),
       selected and button(tr("reset"), function() selectHour(nil) end, "secondary") or ui.box({width = 1}),
@@ -272,6 +189,12 @@ local function dayIcon(code)
   if code:find("cloudy") then return "weather-cloud", 3 end
   if code:find("clearsky") then return "weather-sun", 1 end
   return "weather-cloud-off", 0
+end
+
+local function degrees(value)
+  local formatted = string.format("%.0f", value)
+  if formatted == "-0" then formatted = "0" end
+  return formatted .. "°"
 end
 
 local function week(samples, theme)
@@ -303,9 +226,6 @@ local function week(samples, theme)
   for _, key in ipairs(dates) do
     local day = days[key]
     if day.icon then
-      local function degrees(value)
-        return string.format("%.0f°", math.abs(value) < 0.5 and 0 or value)
-      end
       table.insert(cards, ui.column({key = key, width = 72, align = "center", justify = "center", gap = 5}, {
         text(day.name, {fontSize = 13, fontWeight = "semibold", color = theme.foreground}),
         ui.glyph({name = day.icon, size = 20, color = theme.selection}),
@@ -320,8 +240,6 @@ local function week(samples, theme)
 end
 
 render = function()
-  if draft then panel.render(editor()); return end
-  local state = status and states[status.state] or tr("starting")
   local w = status and status.weather
   local hours = {}
   if status and type(status.hourly) == "table" then
@@ -333,29 +251,25 @@ render = function()
     end
     if selected and (not valid(w) or selected ~= w.forecast_at_unix) then selected = nil end
   end
-  if source == "offline" and place.hint then state = place.hint .. " · " .. state end
-  if source == "met" and valid(w) and not selected then state = state .. " · " .. os.date("%H:%M", w.forecast_at_unix) end
   local view = ready and ui.pixelStream({key = socketPath, path = socketPath, width = 512, height = 380, fit = "contain"})
       or ui.column({width = 512, height = 380, justify = "center", align = "center"}, {text(errorText or tr("starting_scene"))})
-  local footer = {text(errorText or state, {color = "on_surface_variant", flexGrow = 1})}
-  if source == "met" then
-    table.insert(footer, link("MET Norway ↗", "https://www.met.no/"))
-    table.insert(footer, link("CC BY 4.0 ↗", "https://creativecommons.org/licenses/by/4.0/"))
-  end
-  table.insert(footer, button(tr("location"), editPlace, "secondary"))
   local theme = palette(status and status.theme)
   panel.render(ui.column({width = 512}, {
     view, timeline(hours, w, theme), ui.box({height = 1, fill = theme.divider}),
     week(status and status.daily_samples or {}, theme),
-    ui.row({align = "center", height = 40}, footer),
   }))
 end
 
 start = function()
   stop()
-  draft, errorText = nil, nil
+  local resolved, err = resolvePlace()
+  if not resolved then
+    place, errorText = nil, err
+    render(); return
+  end
+  place, errorText = resolved, nil
   if source ~= "fixture" then source = place.met and not offline() and "met" or "offline" end
-  -- The standalone catalog includes its own engine. The source-only edition uses PATH.
+  -- The bundled catalog includes its own engine. Source-only checkouts fall back to PATH.
   local bundled = noctalia.pluginDir() .. "/bin/pixel-weather"
   local helper = noctalia.fileExists(bundled) and bundled or "pixel-weather"
   local path = noctalia.getenv("XDG_RUNTIME_DIR") .. "/pixel-weather-" .. noctalia.nowMs() .. "-" .. generation .. ".sock"
@@ -380,9 +294,18 @@ start = function()
 end
 
 function onOpen(context)
-  place = initialPlace()
+  if context == "location" then
+    if type(noctalia.openSettings) == "function" then noctalia.openSettings() end
+    if type(panel.close) == "function" then panel.close() end
+    return
+  end
   source = context == "fixture" and "fixture" or "offline"
-  if context == "location" then editPlace() else start() end
+  start()
+end
+
+function onConfigChanged()
+  if source == "fixture" then return end
+  start()
 end
 
 function onFrameTick()
@@ -447,5 +370,4 @@ end
 
 function onClose()
   stop()
-  draft = nil
 end

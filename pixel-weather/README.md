@@ -50,21 +50,27 @@ Close the sample panel before opening the normal forecast.
 
 ## Usage
 
-Add the optional `bar` widget in the bar editor. Click the cloud to toggle the `panel`, or run:
+Add the `bar` widget in the bar editor and click the cloud icon to open the dropdown panel, or run:
 
 ```sh
 noctalia msg panel-toggle ovestokke/pixel-weather:panel
 ```
 
-Open **Location** and enter coordinates. You can also use **Search** or **Suggest via IP**. Check the result before saving. Choose **Save without MET** for local sun and moon positions only, or read and accept the MET terms to enable forecasts. You can turn forecasts off again by saving without MET.
-
 The scene shows temperature in °C and wind speed in m/s with the direction the wind comes from. Warm bars show relative temperature and blue bars show precipitation in mm/h. Click a bar to preview that hour without requesting new data. **Back to now** restores the current forecast.
 
 Times use your system time zone. The daily row starts tomorrow and shows a representative icon and the lowest and highest temperatures among available forecast samples. Days without samples are omitted.
 
+## Settings
+
+Configure Pixel Weather under **Settings → Plugins → Pixel Weather**:
+
+- **Place name** (`location_name`): optional label shown in the fjord scene.
+- **Latitude** (`latitude`) and **Longitude** (`longitude`): decimal coordinates for your location, or leave both empty to follow Noctalia's system location (with Trondheim as fallback).
+- **Enable MET Norway forecasts** (`met_consent`): turn this on after reviewing the [MET API terms](https://api.met.no/doc/TermsOfService) to fetch forecasts. Leave it off for local sun and moon positions only.
+
 ## IPC
 
-Open the location editor directly, or preview sample forecasts without contacting MET or saving changes:
+Open the plugin settings directly, or preview sample forecasts without contacting MET:
 
 ```sh
 noctalia msg panel-open ovestokke/pixel-weather:panel location
@@ -95,9 +101,8 @@ These steps do not delete saved location or forecast cache files. See below for 
 
 ## Notes
 
-- The first location suggestion comes from Noctalia's local settings or location cache, with Trondheim as a fallback. The plugin stores the name, coordinates and forecast consent in `place.json` in its data directory.
-- **Search** sends the place name to `https://api.noctalia.dev/geocode`. **Suggest via IP** asks `https://api.noctalia.dev/geolocate` to estimate your location from your IP address. Neither runs automatically. Offline mode disables both and prevents new forecast requests.
-- With consent, the engine sends coordinates truncated to four decimal places to `api.met.no` for Locationforecast and caches responses under `$XDG_CACHE_HOME/pixel-weather` (default `~/.cache/pixel-weather`). Disabling forecasts does not erase existing cache files.
+- When latitude and longitude are empty in plugin settings, Pixel Weather falls back to Noctalia's local settings or location cache, with Trondheim as a fallback. It never triggers an automatic IP lookup.
+- With **Enable MET Norway forecasts** turned on, the engine sends coordinates truncated to four decimal places to `api.met.no` for Locationforecast and caches responses under `$XDG_CACHE_HOME/pixel-weather` (default `~/.cache/pixel-weather`). Disabling forecasts does not erase existing cache files.
 - Noctalia launches the bundled engine (`pixel-weather/bin/pixel-weather`) with the location as command-line arguments. The engine sends frames to the native pixel stream and exchanges status and hour selections via temporary files beside its socket in `$XDG_RUNTIME_DIR`. Closing the panel disconnects the stream and stops rendering. The bar widget runs no engine of its own.
 
 ## Engine pipeline and local development
