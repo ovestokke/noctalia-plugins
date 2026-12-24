@@ -163,10 +163,16 @@ onOpen('')
 assert(tree.children[2].props.fill == theme.surface and tree.children[4].props.fill == theme.surface)
 assert(find(tree.children[2], 'label', 'temperature'))
 assert(#tree.children[4].children == 2)
--- Live engine status written before/with socket is picked up on the very first frame tick (no 1s wait).
+-- Engine initially publishes state="loading" with empty arrays; cached forecast must stay visible
+-- and fast frame-tick polling must keep running until live data lands.
+disk[argv[2]..'.json'] = {source='met', version=1, state='loading', hourly={}, daily_samples={}}
+onFrameTick()
+assert(ticks and tree.children[2].props.fill == theme.surface and #tree.children[4].children == 2)
+-- Live engine status is picked up on the very next frame tick (no 1s wait).
 local freshTheme = {surface='#112233',raised='#223344',foreground='#ffffff',muted='#cccccc',
   temperature='#ffaa55',precipitation='#55ccff',selection='#ffeeaa',divider='#334455'}
-disk[argv[2]..'.json'] = {source='met', version=1, state='fresh', weather=current, hourly={current, future}, theme=freshTheme}
+disk[argv[2]..'.json'] = {source='met', version=1, state='cached', weather=current, hourly={current, future}, theme=freshTheme}
+clock = clock + 16
 onFrameTick()
 assert(not ticks and tree.children[2].props.fill == freshTheme.surface)
 onClose()

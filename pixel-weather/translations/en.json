@@ -20,6 +20,7 @@
   "invalid_coordinates": "Check latitude (−90 to 90) and longitude (−180 to 180) in plugin settings.",
   "select_failed": "Could not select the hour.",
   "enable": "Enable MET forecasts in plugin settings",
+  "loading": "Loading forecast…",
   "no_hours": "No hourly forecast available",
   "precipitation": "Precipitation",
   "now": "Now",

@@ -75,11 +75,14 @@ local function loadCachedStatus(p)
   return snap
 end
 
+local function hasForecastData(snap)
+  if type(snap) ~= "table" then return false end
+  return (type(snap.hourly) == "table" and #snap.hourly > 0)
+    or (type(snap.daily_samples) == "table" and #snap.daily_samples > 0)
+end
+
 local function saveCachedStatus(p, nextStatus, raw)
-  if source ~= "met" or not p then return end
-  local hasForecast = (type(nextStatus.hourly) == "table" and #nextStatus.hourly > 0)
-    or (type(nextStatus.daily_samples) == "table" and #nextStatus.daily_samples > 0)
-  if not hasForecast then return end
+  if source ~= "met" or not p or not hasForecastData(nextStatus) then return end
   local saveKey = placeKey(p) .. ":" .. tostring(raw)
   if saveKey == lastSavedKey then return end
   local path = cachePath()
@@ -184,7 +187,9 @@ end
 local function timeline(hours, w, theme)
   local warm, cool, ink = theme.temperature, theme.precipitation, theme.selection
   if #hours == 0 then
-    local hint = errorText or tr(source == "offline" and "enable" or "no_hours")
+    local fallbackKey = source == "offline" and "enable"
+      or ((awaitingLive or (status and status.state == "loading")) and "loading" or "no_hours")
+    local hint = errorText or tr(fallbackKey)
     return ui.column({height = 126, justify = "center", align = "center", fill = theme.surface}, {
       text(valid(w) and string.format("%s %.1f mm/h", tr("precipitation"), w.precipitation_mm_per_hour) or hint, {color = theme.muted})})
   end
@@ -339,7 +344,7 @@ start = function()
   else
     local now = noctalia.nowMs()
     socketPath, deadline = path, now + 2500
-    awaitingLive = {nextRead = 0, expires = now + 2500}
+    awaitingLive = {nextRead = 0, expires = now + 5000}
     panel.setNeedsFrameTick(true)
   end
   render()
@@ -426,6 +431,16 @@ pollStatus = function(throttled)
   if pending then
     if confirmed ~= pending.target then return false end
     pending = nil
+  end
+  -- Keep cached hourly/daily data visible while the engine is still loading its first MET response.
+  if nextStatus.state == "loading" and not hasForecastData(nextStatus) then
+    lastStatus, lastDate = raw, today
+    if not hasForecastData(status) then
+      status = nextStatus
+      render()
+      return true
+    end
+    return false
   end
   awaitingLive = nil
   if not pending then panel.setNeedsFrameTick(false) end
