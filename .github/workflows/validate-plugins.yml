@@ -27,6 +27,12 @@ jobs:
       - name: Validate plugin manifests
         run: python3 .github/workflows/validate-plugins.py
 
+      - name: Test Pixel Weather panel without network access
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.4
+          TZ=Europe/Oslo lua5.4 tools/test_pixel_weather.lua
+
       - name: Set up Go for Nodus development checks
         uses: actions/setup-go@v6
         with:

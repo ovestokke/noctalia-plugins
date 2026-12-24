@@ -1,70 +1,119 @@
-# Pixel weather: first animated visual prototype
+# Pixel Weather
 
-An independent, code-drawn Norwegian fjord weather card for a possible Noctalia v5 plugin. This directory is **not registered in `catalog.toml`**, has no plugin manifest and does not alter a running Noctalia installation.
+Watch the light and weather change over a pixel-art fjord. Select an hour to see the forecast for that time, or check the next seven days below the scene.
 
-The interaction study is based on the user's reference: <https://x.com/AadiChowdhury7/status/2135593746108387464>. It takes the animated scene, water/rain layers and direct hourly scrubbing as cues. The fjord composition, cabin, palettes, bitmap type and graph treatment are new. Reference video/images are not included in the repository.
+## Plugin
 
-## Run
+| Field | Value |
+| --- | --- |
+| ID | `ovestokke/pixel-weather` |
+| Entries | Bar widget: `bar`; panel: `panel` |
 
-From this directory:
+## Requirements
 
-```sh
-python3 -m http.server 8765 --bind 127.0.0.1
-```
+- Noctalia with plugin API 59 (tested on 5.8.0, Linux x86_64).
+- `pixel-weather` 0.1.0, the separate Rust engine. Building it requires Rust 1.88 or newer, Cargo, Git and a C toolchain.
+- `xdg-open` from xdg-utils to open the terms and attribution links.
 
-Open <http://127.0.0.1:8765> in a modern browser. There are no runtime packages, remote fonts or network weather requests.
+## Install
 
-- Drag the 24 hourly bars. The selected hour changes immediately, while rain and water continue animating after release.
-- Use the four scenario buttons for sun, bright day rain, dusk and dark night rain.
-- Select the explicit midnight-sun or polar-night fixture to check the polar rules.
-- Keyboard: Left/Right, PageUp/PageDown, Home and End on the graph.
-- **Lukk kort** cancels the animation frame callback. Closing, scrolling out of view and hiding the browser tab all stop animation work; reopening resumes it. Reduced-motion preference starts the scene paused.
+### 1. Install the engine
 
-## Previews
-
-`previews/` contains exports from the actual renderer:
-
-- `overview.png`: all four states on one sheet
-- `sun.png`, `day-rain.png`, `dusk.png`, `night.png`: 768×768 nearest-neighbour exports
-- `pixel-weather.gif` and `pixel-weather.mp4`: 8-second animated sequence, 8 fps
-- `*-gray.png`: native-resolution value-readability checks
-
-These are previews only. The running prototype never loads flat scene images or swaps images for weather types.
-
-The preview images and MP4 are exports only. A local file path is not by itself viewable on another device; use the image attachments in chat or transfer the preview with your normal file viewer.
-
-## Structure
-
-```text
-index.html, styles.css       runnable demo and native accessible controls
-src/main.js                  selection, drag, keyboard and animation lifecycle
-src/motifs/fjord.js          static Norwegian motif, split back/foreground
-src/palettes.js              explicit day/overcast/twilight/night palettes
-src/weather.js               celestial visibility, clouds, rain, glints and rings
-src/graph.js                 hourly temperature/precipitation graph
-src/font.js                  5×7 bitmap glyphs and large temperature digits
-src/fixtures.js              hand-labelled visual fixtures, no live data
-src/renderer.js              layer composition and HUD
-VISUAL_CONTRACT.md           numeric pixel/art constraints
-DATA_PLAN.md                 MET Locationforecast 2.0 + Sunrise 3.0 plan
-```
-
-The visual contract fixes the scene at 256×256 art pixels, 3× export scaling, at most 32 scene/UI palette entries per state and no translucent or off-grid effects.
-
-## Verify
+The plugin does not download or update executables. Install the matching engine from the `v0.1.0` tag:
 
 ```sh
-npm test
-python3 tools/capture.py
-python3 tools/audit.py
-python3 tools/audit.py --write-gray
-python3 tools/browser_smoke.py
+cargo install --locked --git https://github.com/ovestokke/pixel-weather \
+  --tag v0.1.0 --root "$HOME/.local" pixel-weather
+command -v pixel-weather
+pixel-weather --version
 ```
 
-`npm test` needs only Node.js. The browser/export tools use the locally installed Chromium, ffmpeg, Pillow and Python `websockets`; they do not install anything. Capture starts a temporary loopback server and Chromium profile, then removes both.
+Check that the commands report `$HOME/.local/bin/pixel-weather` and `pixel-weather 0.1.0`. Noctalia must also have `$HOME/.local/bin` on its `PATH`. If you change your desktop session's `PATH`, sign out and back in before enabling the plugin. If you already have the matching engine source, you can instead run `cargo install --locked --path . --root "$HOME/.local"` from that checkout.
 
-The pixel audit checks 3× grid uniformity, opaque pixels and the 32-colour limit; `--write-gray` additionally refreshes the native grayscale companions. The browser smoke test verifies immediate drag selection, cursor scope, continued animation after release, no frame activity after close, resume on reopen, keyboard selection and live-canvas colours.
+### 2. Add the release branch as a local source
 
-## Current boundary
+Pixel Weather 0.1.0 is on the `pixel-weather-v0.1.0` branch, not `main`. Check existing sources first:
 
-This is a visual and interaction prototype, not a finished plugin. Live MET fetching, caching, place selection, production error handling and native Noctalia rendering remain open. See `DATA_PLAN.md` for the API-30 integration finding: `panel` frame ticks and `ui.graph` pointer input exist, but `ui.pixelStream` is absent from the repository definitions.
+```sh
+noctalia msg plugins source list
+```
+
+**Stop if the Python prototype is active.** It uses the same `ovestokke/pixel-weather` ID. Do not register a second copy or overwrite its directory. This checkout also lists Memos and Nodus. If you already use those plugins from another source, use a separate Noctalia profile for testing to avoid duplicate IDs.
+
+Clone the branch into a new directory. Keep the checkout in place while the source is registered:
+
+```sh
+git clone --branch pixel-weather-v0.1.0 --single-branch \
+  https://github.com/ovestokke/noctalia-plugins \
+  "$HOME/.local/share/noctalia-plugins-pixel-weather-v0.1.0" &&
+noctalia msg plugins source add pixel-weather-v010 path \
+  "$HOME/.local/share/noctalia-plugins-pixel-weather-v0.1.0"
+```
+
+Once the catalog is available, enable Pixel Weather and check the sample forecast:
+
+```sh
+noctalia msg plugins enable ovestokke/pixel-weather
+noctalia msg panel-open ovestokke/pixel-weather:panel fixture
+```
+
+Close the sample panel before opening the normal forecast. If the engine is missing, check the version and the `PATH` inherited by Noctalia.
+
+## Usage
+
+Add the optional `bar` widget in the bar editor. Click the cloud to toggle the `panel`, or run:
+
+```sh
+noctalia msg panel-toggle ovestokke/pixel-weather:panel
+```
+
+Open **Location** and enter coordinates. You can also use **Search** or **Suggest via IP**. Check the result before saving. Choose **Save without MET** for local sun and moon positions only, or read and accept the MET terms to enable forecasts. You can turn forecasts off again by saving without MET.
+
+The scene shows temperature in °C and wind speed in m/s with the direction the wind comes from. Warm bars show relative temperature and blue bars show precipitation in mm/h. Click a bar to preview that hour without requesting new data. **Back to now** restores the current forecast.
+
+Times use your system time zone. The daily row starts tomorrow and shows a representative icon and the lowest and highest temperatures among available forecast samples. Days without samples are omitted.
+
+## IPC
+
+Open the location editor directly, or preview sample forecasts without contacting MET or saving changes:
+
+```sh
+noctalia msg panel-open ovestokke/pixel-weather:panel location
+noctalia msg panel-open ovestokke/pixel-weather:panel fixture
+```
+
+## Update and uninstall
+
+Noctalia does not fetch Git changes for a `path` source. To refresh this branch, run:
+
+```sh
+git -C "$HOME/.local/share/noctalia-plugins-pixel-weather-v0.1.0" pull --ff-only &&
+noctalia msg plugins update pixel-weather-v010
+```
+
+The engine is installed separately. Check the required version above before updating it.
+
+To uninstall, remove the widget from your bar if you added it, close the panel and disable the plugin:
+
+```sh
+noctalia msg plugins disable ovestokke/pixel-weather
+```
+
+If no other plugins use this checkout, run `noctalia msg plugins source remove pixel-weather-v010`. You can then delete the clone if it contains no local work. Leave unrelated sources in place.
+
+If you installed the engine with the command above and no other application needs it, run:
+
+```sh
+cargo uninstall --root "$HOME/.local" pixel-weather
+```
+
+These steps do not target saved location or forecast cache files. See below for their locations.
+
+## Notes
+
+- The first location suggestion comes from Noctalia's local settings or location cache, with Trondheim as a fallback. The plugin stores the name, coordinates and forecast consent in `place.json` in its data directory.
+- **Search** sends the place name to `https://api.noctalia.dev/geocode`. **Suggest via IP** asks `https://api.noctalia.dev/geolocate` to estimate your location from your IP address. Neither runs automatically. Offline mode disables both and prevents new forecast requests.
+- With consent, the engine sends coordinates rounded to four decimal places to `api.met.no` for Locationforecast and caches responses under `$XDG_CACHE_HOME/pixel-weather` (default `~/.cache/pixel-weather`). Disabling forecasts does not erase existing cache files.
+- Noctalia launches `pixel-weather` with the location as command-line arguments. The engine sends frames to the native pixel stream and exchanges status and hour selections via temporary files beside its socket in `$XDG_RUNTIME_DIR`. Closing the panel disconnects the stream and stops rendering. The bar widget runs no engine of its own.
+
+Forecast data: [MET Norway](https://www.met.no/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Pixel Weather rounds values and summarizes forecast samples. See the [MET API terms](https://api.met.no/doc/TermsOfService).

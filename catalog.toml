@@ -23,3 +23,16 @@ deprecated = false
 plugin_api = 24
 tags = ["bar", "panel", "productivity", "service"]
 dependencies = []
+
+[[plugin]]
+id = "ovestokke/pixel-weather"
+name = "Pixel Weather"
+version = "0.1.0"
+author = "ovestokke"
+license = "MIT"
+icon = "cloud"
+description = "Explore hourly and seven-day forecasts from MET Norway in an animated pixel-art fjord."
+deprecated = false
+plugin_api = 59
+tags = ["bar", "panel", "animation", "utility"]
+dependencies = ["pixel-weather", "xdg-open"]

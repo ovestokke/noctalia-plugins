@@ -1,0 +1,126 @@
+-- Run from the repository root with Lua 5.4+. Never launches a helper or uses the network.
+local tree, argv, request, disk, host, offline
+local clock, ticks, reads = 100, false, 0
+local key = '/data/place.json'
+local function noop() end
+local function identity(v) return v end
+ui = setmetatable({}, {__index = function(_, kind)
+  return function(props, children) return {kind=kind, props=props, children=children or {}} end
+end})
+panel = {render=function(t) tree=t end, setWantsSecondTicks=noop, setNeedsFrameTick=function(v) ticks=v end}
+noctalia = {
+  pluginDataDir=function() return '/data' end, tr=identity,
+  commandExists=function(name) return name=='pixel-weather' end,
+  getSetting=function(k) if k=='location' then return host end; return offline end,
+  getenv=function() return '/run' end, nowMs=function() return clock end,
+  fileExists=function(p) return disk[p] ~= nil end, readFile=function(p) reads=reads+1; return disk[p] end,
+  writeFile=function(p,v) disk[p]=v; return true end,
+  renameFile=function(p,q) disk[q]=disk[p]; disk[p]=nil; return true end,
+  runAsync=function(args) argv=args; disk[args[2]]=true; return true end,
+  http=function(req,cb) request={url=req.url,done=cb}; return true end,
+  json={encode=identity,decode=identity}, string={trim=identity,urlEncode=identity},
+}
+local function find(node,kind,label)
+  if node.kind==kind and (node.props.text==label or node.props.placeholder==label) then return node.props end
+  for _,child in ipairs(node.children) do
+    local found=find(child,kind,label)
+    if found then return found end
+  end
+end
+local function click(label) assert(find(tree,'button',label),label).onClick() end
+local function fill(label,value) assert(find(tree,'input',label),label).onChange(value) end
+local consent='accept'
+host, disk, offline = {}, {}, false
+dofile('pixel-weather/panel.luau')
+onOpen(''); onFrameTick()
+assert(argv[1]=='pixel-weather' and argv[#argv-3]=='--hud-locale' and argv[#argv-2]=='en')
+assert(argv[5]=='63.4305' and argv[7]=='10.3951' and argv[9]=='--offline' and not request)
+assert(find(tree,'pixelStream',nil))
+click('location'); fill('place_name','Oslo'); click(consent)
+assert(not disk[key] and argv[9]=='--offline')
+fill('latitude','91');click(consent);assert(not disk[key])
+fill('latitude','59,91');fill('longitude','10.75');click('save_offline')
+assert(argv[5]=='59.91' and argv[7]=='10.75' and argv[9]=='--offline')
+onFrameTick();click('location'); click('ip_lookup');local late=request.done
+click('cancel');late({ok=true,status=200,body={city='Wrong',lat=0,lng=0}});onFrameTick()
+assert(argv[#argv-1]=='--place-label' and argv[#argv]=='Oslo')
+click('location');fill('place_name','Bergen');click('search')
+assert(request.url=='https://api.noctalia.dev/geocode?city=Bergen')
+request.done({ok=true,status=200,body={name='Bergen',lat=60.39,lng=5.32}})
+click(consent);assert(argv[9]=='--met-user-agent' and argv[10]:find('https://') and argv[5]=='60.39')
+onFrameTick();disk[argv[2]..'.json']={source='met',version=1,state='fresh',weather={temperature_c=7,wind_mps=2,precipitation_mm_per_hour=0,forecast_at_unix=1}}
+update();assert(argv[#argv]=='Bergen' and find(tree,'label','precipitation 0.0 mm/h'))
+assert(not find(tree,'label','Bergen') and not find(tree,'label','7°'))
+local path, original = argv[2], argv
+local current = disk[path..'.json'].weather
+local future = {temperature_c=-3,wind_mps=6.5,wind_from_deg=315,precipitation_mm_per_hour=2,forecast_at_unix=10801}
+local theme={surface='#221811',raised='#683118',foreground='#fff2cb',muted='#e1cbb9',
+  temperature='#ff8531',precipitation='#64d9fc',selection='#ffe08a',divider='#754322'}
+local function forecast(now, hours, selection, colors)
+  disk[path..'.json']={source='met', version=1, state='fresh', weather=now, hourly=hours, selected_at_unix=selection,theme=colors}
+  clock=clock+20;update()
+end
+local function hourClick(ts)
+  local function visit(node)
+    if node.props.key=='hour-'..ts then return node.props.onClick end
+    for _,child in ipairs(node.children) do local action=visit(child); if action then return action end end
+  end
+  assert(visit(tree))()
+end
+forecast(current,{current,future})
+hourClick(10801)
+assert(disk[path..'.hour']=='10801' and argv==original)
+assert(not find(tree,'label','-3.0 °C') and find(tree,'label','2.0 mm/h'))
+assert(ticks)
+local before=reads
+clock=clock+10;onFrameTick();assert(reads==before)
+clock=clock+6;onFrameTick();assert(reads==before+1 and ticks)
+-- Click back to Now before the first request is acknowledged. Ignore a late reply.
+click('reset');assert(ticks)
+forecast(current,{current,future},10801,theme)
+assert(ticks and find(tree,'label','0.0 mm/h'))
+forecast(current,{current,future});assert(not ticks)
+hourClick(10801)
+disk[path..'.json']={source='met',version=1,state='fresh',weather=current,hourly={current,future},selected_at_unix=10801,theme=theme}
+clock=clock+20;onFrameTick();assert(not ticks)
+before=reads;clock=clock+30;onFrameTick();assert(reads==before)
+local strip=tree.children[2]
+assert(strip.props.fill==theme.surface and tree.children[4].props.fill==theme.surface)
+assert(tree.children[3].props.fill==theme.divider and strip.children[2].children[2].props.fill==theme.raised)
+assert(find(strip,'label','temperature').color==theme.temperature and find(strip,'label','2.0 mm/h').color==theme.precipitation)
+click('reset');assert(disk[path..'.hour']=='now')
+assert(find(tree,'label','0.0 mm/h') and argv==original)
+forecast(nil,{future},nil,{surface='invalid'});assert(find(tree,'label','pick_hour') and not find(tree,'label','now'))
+assert(tree.children[2].props.fill=='#162736' and tree.children[4].props.fill=='#162736')
+hourClick(10801);assert(disk[path..'.hour']=='10801')
+clock=clock+600;onFrameTick();assert(not ticks and find(tree,'label','pick_hour'))
+forecast(current,{current});assert(find(tree,'label','temperature') and not find(tree,'label','7.0 °C'))
+-- Spring and autumn clock changes: do not shift midnight or fill in missing days.
+local realTime = os.time
+for _,date in ipairs({{3,28},{10,24}}) do
+  local function at(day, hour)
+    return realTime({year=2026,month=date[1],day=date[2]+day,hour=hour,min=0,sec=0})
+  end
+  os.time=function() return at(0,23) end
+  local function sample(day,hour,temp,code)
+    return {forecast_at_unix=at(day,hour),temperature_c=temp,symbol_code=code}
+  end
+  disk[path..'.json']={source='met',version=1,state='fresh',weather=current,hourly={current,future},theme=theme,
+    daily_samples={sample(0,23,31,'fog'),sample(1,0,-4,'clearsky_night'),sample(1,12,6,'fair_day'),
+      sample(1,23,2,'heavyrainandthunder_night'),sample(7,12,1,'snowshowers_day'),sample(8,0,27,'rain')}}
+  local command=disk[path..'.hour'];update()
+  local cells=tree.children[4].children
+  assert(cells[1].children[2].props.color==theme.selection and find(cells[1],'label','-4°').color==theme.muted)
+  assert(#cells==2 and cells[1].props.key==os.date('%Y-%m-%d',at(1,12)))
+  assert(cells[1].children[2].props.name=='weather-cloud-lightning' and cells[2].children[2].props.name=='weather-cloud-snow')
+  assert(find(cells[1],'label','-4°') and find(cells[1],'label','6°'))
+  assert(disk[path..'.hour']==command and argv==original)
+end
+os.time=realTime
+offline=true;update();assert(argv[9]=='--offline');onClose()
+offline=false;onOpen('fixture');assert(argv[9]=='--fixture');onFrameTick();click('location')
+assert(not find(tree,'button',consent));click('use_offline');assert(disk[key].met);onClose()
+host={latitude=62,longitude=11}; disk={};onOpen('');assert(argv[5]=='62' and argv[7]=='11' and argv[9]=='--offline');onClose()
+noctalia.commandExists=function() return false end
+argv=nil;onOpen('fixture');assert(not argv and not ticks and find(tree,'label','missing_engine'));onClose()
+print('Pixel Weather panel: offline, manual, lookup, consent, forecast, weekly DST and fixture checks passed')

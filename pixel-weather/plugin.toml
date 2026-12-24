@@ -1,0 +1,24 @@
+id = "ovestokke/pixel-weather"
+name = "Pixel Weather"
+version = "0.1.0"
+plugin_api = 59
+author = "ovestokke"
+license = "MIT"
+dependencies = ["pixel-weather", "xdg-open"]
+tags = ["bar", "panel", "animation", "utility"]
+icon = "cloud"
+description = "Explore hourly and seven-day forecasts from MET Norway in an animated pixel-art fjord."
+
+[[widget]]
+id = "bar"
+entry = "bar.luau"
+
+[[panel]]
+id = "panel"
+entry = "panel.luau"
+# 512×380 scene with HUD, 126 px timeline, 84 px week, 40 px footer and host padding.
+width = 540
+height = 658
+keyboard_focus = "on_demand"
+placement = "floating"
+position = "center"

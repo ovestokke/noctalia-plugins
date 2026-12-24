@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Small repository checks for the Noctalia Memos source."""
+"""Check the Noctalia plugin catalog and distribution files."""
 
 from __future__ import annotations
 
@@ -33,8 +33,9 @@ def main() -> int:
         fail("plugin_api must stay at 22")
     catalog_plugins = catalog.get("plugin", [])
     catalog_by_id = {entry.get("id"): entry for entry in catalog_plugins}
-    if len(catalog_by_id) != len(catalog_plugins) or set(catalog_by_id) != {"ovestokke/memos", "ovestokke/nodus"}:
-        fail("catalog must index Memos and Nodus once each")
+    expected = {"ovestokke/memos", "ovestokke/nodus", "ovestokke/pixel-weather"}
+    if len(catalog_by_id) != len(catalog_plugins) or set(catalog_by_id) != expected:
+        fail("catalog must index Memos, Nodus and Pixel Weather once each")
     catalog_plugin = catalog_by_id["ovestokke/memos"]
     for field in (
         "id",
@@ -59,6 +60,24 @@ def main() -> int:
         for entry in nodus.get(kind, []):
             if not (ROOT / "nodus" / entry["entry"]).is_file():
                 fail(f"missing Nodus {kind} entry")
+
+    weather_dir = ROOT / "pixel-weather"
+    weather = load_toml(weather_dir / "plugin.toml")
+    weather_entry = catalog_by_id["ovestokke/pixel-weather"]
+    for field in ("id", "name", "version", "author", "license", "icon", "description", "plugin_api", "tags", "dependencies"):
+        if weather_entry.get(field) != weather.get(field):
+            fail(f"Pixel Weather catalog and manifest field differs: {field}")
+    if weather.get("dependencies") != ["pixel-weather", "xdg-open"] or (weather_dir / "bin").exists():
+        fail("Pixel Weather must use the separate engine and xdg-open on PATH")
+    for kind, entry_id in (("widget", "bar"), ("panel", "panel")):
+        items = weather.get(kind, [])
+        if len(items) != 1 or items[0].get("id") != entry_id or not (weather_dir / items[0].get("entry", "")).is_file():
+            fail(f"missing Pixel Weather {kind} entry: {entry_id}")
+    labels = json.loads((weather_dir / "translations/en.json").read_text(encoding="utf-8"))
+    panel = (weather_dir / "panel.luau").read_text(encoding="utf-8")
+    for key in re.findall(r'\btr\("([a-z_]+)"\)', panel):
+        if not labels.get(key):
+            fail(f"missing Pixel Weather translation: {key}")
 
     entries = []
     for kind in ("widget", "panel", "service"):
