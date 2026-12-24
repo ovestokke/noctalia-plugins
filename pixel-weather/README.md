@@ -2,7 +2,7 @@
 
 Animated Norwegian pixel-art weather scenes for Noctalia, backed by live astronomical lighting and optional forecasts from [MET Norway](https://www.met.no/).
 
-Choose between three scenes — **Fjord**, **Bryggene**, and **Tjern**. Below −4 °C the water freezes over (quiet ice on the fjord, skaters on Nidelva by Bryggene, roe deer on the frozen tarn), and from 20 December to 4 January seasonal Christmas lights appear. Click any hour bar to preview the sky and forecast for that hour, or scan the next seven days below.
+Choose between three scenes — **Fjord** (with sailboat and kayaker), **Bryggene** (with walkers on Gamle Bybro, animated birds, and chimney smoke at `<= 6 °C`), and **Tjern** (with a daytime pair of swimming ducks). Below −4 °C the water freezes over (quiet ice on the fjord, skaters on Nidelva by Bryggene, roe deer on the frozen tarn), and from 20 December to 4 January seasonal Christmas lights appear. Click any hour bar to preview the sky and forecast for that hour, or scan the next seven days below.
 
 ## Plugin
 
@@ -50,16 +50,17 @@ Click the cloud icon in the bar to open the dropdown panel, or toggle it with:
 noctalia msg panel-toggle ovestokke/pixel-weather:panel
 ```
 
-- The scene displays the current place label, temperature in °C, and wind speed in m/s with wind direction.
-- Warm bars show relative hourly temperature and blue bars show precipitation in mm/h.
+- The scene and bar widget display the current temperature in °C or Kelvin (K), and the scene shows the place label and wind speed in m/s with wind direction.
+- Warm bars show relative hourly temperature and blue bars show precipitation in mm/h; the header shows the active hour's temperature and precipitation.
 - Click any hour bar to preview that hour in the scene without making new network requests. Click **Back to now** to return to the current hour.
-- The seven-day row starts tomorrow and shows daily low/high temperatures and a representative weather icon in your local time zone.
+- The seven-day row starts tomorrow and shows daily low/high temperatures (in °C or K) and a representative weather icon in your local time zone.
 
 ## Settings
 
 Configure Pixel Weather under **Settings → Plugins → Pixel Weather**:
 
 - **Scene motif** (`motif`): choose **Fjord** (`fjord`, default), **Bryggene** (`bryggene`), or **Tjern** (`tjern`). Changing the motif restarts the scene immediately.
+- **Temperature unit** (`temp_unit`): choose **Celsius (°C)** (`c`, default) or **Kelvin (K)** (`k`). Applies to the scene HUD, bar widget, hourly chart, and seven-day row.
 - **Place name** (`location_name`): optional label shown in the scene.
 - **Latitude** (`latitude`) and **Longitude** (`longitude`): decimal coordinates (for example `63.4305` and `10.3951`). Leave both empty to follow Noctalia's own location setting, with Trondheim as fallback.
 - **Enable MET Norway forecasts** (`met_consent`): off by default. Turn this on after reviewing the [MET API terms](https://api.met.no/doc/TermsOfService) to fetch live forecasts. Leave it off for local sun, moon, and seasonal lighting only.
@@ -105,3 +106,5 @@ noctalia msg plugins source remove ovestokke
 - Engine binaries (`x86_64` and `aarch64`) are synced automatically from [`ovestokke/pixel-weather`](https://github.com/ovestokke/pixel-weather) by [`.github/workflows/sync-pixel-weather.yml`](../.github/workflows/sync-pixel-weather.yml).
 
 Forecast data: [MET Norway](https://www.met.no/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the [MET API terms](https://api.met.no/doc/TermsOfService).
+
+All code and pixel art are 100% original (MIT licensed), conceptually inspired by an X/Twitter post by Aaditya Chowdhury.

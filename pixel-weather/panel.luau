@@ -1,9 +1,10 @@
 --!nonstrict
 -- Rust draws the scene and pixel HUD. Noctalia owns settings, location and time selection.
-local UA = "PixelWeather/0.2.0 (https://github.com/ovestokke/noctalia-plugins)"
+local UA = "PixelWeather/0.3.0 (https://github.com/ovestokke/noctalia-plugins)"
 local tr = noctalia.tr
 local MOTIFS = {fjord = true, bryggene = true, tjern = true}
-local place, activeMotif, socketPath, source, status, deadline, ready
+local TEMP_UNITS = {c = true, k = true}
+local place, activeMotif, activeTempUnit, socketPath, source, status, deadline, ready
 local generation, errorText = 0, nil
 local render, start
 local selected, lastStatus, lastDate, lastSavedKey
@@ -62,6 +63,35 @@ local function resolveMotif()
   return "fjord"
 end
 
+local function resolveTempUnit()
+  local value = trim(configValue("temp_unit"))
+  if TEMP_UNITS[value] then return value end
+  return "c"
+end
+
+local function formatTemp(value, unit)
+  if unit == "k" then
+    return string.format("%.0fK", math.floor(value + 273.15 + 0.5))
+  end
+  local formatted = string.format("%.0f", value)
+  if formatted == "-0" then formatted = "0" end
+  return formatted .. "°"
+end
+
+local function publishBarWeather(p, nextStatus)
+  if type(noctalia.state) ~= "table" or type(noctalia.state.set) ~= "function" then return end
+  if source == "met" and type(nextStatus) == "table" and type(nextStatus.weather) == "table"
+      and type(nextStatus.weather.temperature_c) == "number" then
+    noctalia.state.set("current_weather", {
+      temp_c = nextStatus.weather.temperature_c,
+      place = p and p.name or nil,
+      unit = activeTempUnit or "c",
+    })
+  elseif source == "offline" then
+    noctalia.state.set("current_weather", nil)
+  end
+end
+
 local function placeKey(p, motif)
   return string.format("%s:%.4f,%.4f", motif or "fjord", p.lat, p.lon)
 end
@@ -97,6 +127,7 @@ local function saveCachedStatus(p, motif, nextStatus, raw)
   if not path then return end
   local payload = {
     key = key,
+    place = p.name,
     saved_at_unix = os.time(),
     status = {
       version = 1,
@@ -192,14 +223,14 @@ local function palette(theme)
   return theme
 end
 
-local function timeline(hours, w, theme)
+local function timeline(hours, w, theme, unit)
   local warm, cool, ink = theme.temperature, theme.precipitation, theme.selection
   if #hours == 0 then
     local fallbackKey = source == "offline" and "enable"
       or ((awaitingLive or (status and status.state == "loading")) and "loading" or "no_hours")
     local hint = errorText or tr(fallbackKey)
     return ui.column({height = 126, justify = "center", align = "center", fill = theme.surface}, {
-      text(valid(w) and string.format("%s %.1f mm/h", tr("precipitation"), w.precipitation_mm_per_hour) or hint, {color = theme.muted})})
+      text(valid(w) and string.format("%s · %s %.1f mm/h", formatTemp(w.temperature_c, unit), tr("precipitation"), w.precipitation_mm_per_hour) or hint, {color = theme.muted})})
   end
   local low, high, peak = math.huge, -math.huge, 1
   for _, hour in ipairs(hours) do
@@ -229,10 +260,11 @@ local function timeline(hours, w, theme)
       }))
   end
   local when = errorText or (selected and os.date("%d.%m  %H:%M", selected) or tr(valid(w) and "now" or "pick_hour"))
+  local tempLabel = valid(w) and formatTemp(w.temperature_c, unit) or tr("temperature")
   return ui.column({height = 126, gap = 6, paddingV = 6, fill = theme.surface}, {
     ui.row({height = 32, paddingH = 12, align = "center", gap = 16}, {
       text(when, {fontSize = 15, fontWeight = "semibold", color = errorText and "error" or theme.foreground, flexGrow = 1}),
-      text(tr("temperature"), {color = warm}),
+      text(tempLabel, {color = warm}),
       text(valid(w) and string.format("%.1f mm/h", w.precipitation_mm_per_hour) or tr("precipitation"), {color = cool}),
       selected and button(tr("reset"), function() selectHour(nil) end, "secondary") or ui.box({width = 1}),
     }),
@@ -253,13 +285,7 @@ local function dayIcon(code)
   return "weather-cloud-off", 0
 end
 
-local function degrees(value)
-  local formatted = string.format("%.0f", value)
-  if formatted == "-0" then formatted = "0" end
-  return formatted .. "°"
-end
-
-local function week(samples, theme)
+local function week(samples, theme, unit)
   local now = os.time()
   -- Step from near local noon, not midnight: a DST change can shift the hour.
   local noon = now + (12 - os.date("*t", now).hour) * 3600
@@ -292,8 +318,8 @@ local function week(samples, theme)
         text(day.name, {fontSize = 13, fontWeight = "semibold", color = theme.foreground}),
         ui.glyph({name = day.icon, size = 20, color = theme.selection}),
         ui.row({align = "center", justify = "center", gap = 5}, {
-          text(degrees(day.low), {fontSize = 12, color = theme.muted}),
-          text(degrees(day.high), {fontSize = 12, fontWeight = "semibold", color = theme.foreground}),
+          text(formatTemp(day.low, unit), {fontSize = 12, color = theme.muted}),
+          text(formatTemp(day.high, unit), {fontSize = 12, fontWeight = "semibold", color = theme.foreground}),
         }),
       }))
     end
@@ -316,9 +342,10 @@ render = function()
   local view = ready and ui.pixelStream({key = socketPath, path = socketPath, width = 512, height = 380, fit = "contain"})
       or ui.column({width = 512, height = 380, justify = "center", align = "center"}, {text(errorText or tr("starting_scene"))})
   local theme = palette(status and status.theme)
+  local unit = activeTempUnit or resolveTempUnit()
   panel.render(ui.column({width = 512}, {
-    view, timeline(hours, w, theme), ui.box({height = 1, fill = theme.divider}),
-    week(status and status.daily_samples or {}, theme),
+    view, timeline(hours, w, theme, unit), ui.box({height = 1, fill = theme.divider}),
+    week(status and status.daily_samples or {}, theme, unit),
   }))
 end
 
@@ -329,9 +356,10 @@ start = function()
     place, errorText = nil, err
     render(); return
   end
-  place, activeMotif, errorText = resolved, resolveMotif(), nil
+  place, activeMotif, activeTempUnit, errorText = resolved, resolveMotif(), resolveTempUnit(), nil
   if source ~= "fixture" then source = place.met and not offline() and "met" or "offline" end
   if source == "met" then status = loadCachedStatus(place, activeMotif) end
+  publishBarWeather(place, status)
   -- The bundled catalog includes its own engine. Source-only checkouts fall back to PATH.
   local bundled = noctalia.pluginDir() .. "/bin/pixel-weather"
   local helper = noctalia.fileExists(bundled) and bundled or "pixel-weather"
@@ -342,6 +370,7 @@ start = function()
   else
     table.insert(args, "--" .. source)
   end
+  table.insert(args, "--temp-unit"); table.insert(args, activeTempUnit)
   table.insert(args, "--hud-locale"); table.insert(args, "en")
   table.insert(args, "--place-label")
   table.insert(args, place.name)
@@ -455,6 +484,7 @@ pollStatus = function(throttled)
   status, lastStatus, lastDate, errorText = nextStatus, raw, today, nil
   selected = confirmed
   saveCachedStatus(place, activeMotif, nextStatus, raw)
+  publishBarWeather(place, nextStatus)
   render()
   return true
 end

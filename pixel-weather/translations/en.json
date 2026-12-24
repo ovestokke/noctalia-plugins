@@ -9,6 +9,14 @@
         "tjern": "Tjern"
       }
     },
+    "temp_unit": {
+      "label": "Temperature unit",
+      "description": "Display temperatures in Celsius (°C) or Kelvin (K).",
+      "options": {
+        "c": "Celsius (°C)",
+        "k": "Kelvin (K)"
+      }
+    },
     "location_name": {
       "label": "Place name",
       "description": "Optional label shown in the weather scene. Leave empty to use Noctalia's location or Trondheim."

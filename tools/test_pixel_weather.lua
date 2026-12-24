@@ -2,6 +2,7 @@
 local tree, argv, disk, host, cfg, offline
 local clock, ticks, reads = 100, false, 0
 local openedSettings, closedPanel = false, false
+local sharedState, stateWatchers = {}, {}
 local function noop() end
 local function identity(v) return v end
 ui = setmetatable({}, {__index = function(_, kind)
@@ -20,12 +21,22 @@ noctalia = {
   getSetting=function(k) if k=='location' then return host end; return offline end,
   getConfig=function(k) return cfg[k] end,
   openSettings=function() openedSettings=true end,
+  setUpdateInterval=noop,
+  togglePanel=noop,
   getenv=function() return '/run' end, nowMs=function() return clock end,
   fileExists=function(p) return disk[p] ~= nil end, readFile=function(p) reads=reads+1; return disk[p] end,
   writeFile=function(p,v) disk[p]=v; return true end,
   renameFile=function(p,q) disk[q]=disk[p]; disk[p]=nil; return true end,
   runAsync=function(args) argv=args; disk[args[2]]=true; return true end,
   json={encode=identity,decode=identity},
+  state={
+    get=function(k) return sharedState[k] end,
+    set=function(k,v)
+      sharedState[k]=v
+      if stateWatchers[k] then stateWatchers[k](v) end
+    end,
+    watch=function(k,cb) stateWatchers[k]=cb end,
+  },
   string={trim=function(s) return (s:gsub('^%s+', ''):gsub('%s+$', '')) end, urlEncode=identity},
 }
 local function find(node,kind,label)
@@ -40,23 +51,24 @@ local function click(label) assert(find(tree,'button',label),label).onClick() en
 host, disk, cfg, offline = {}, {}, {}, false
 dofile('pixel-weather/panel.luau')
 
--- Default: fjord motif, Trondheim fallback, offline until met_consent is enabled, no footer.
+-- Default: fjord motif, Celsius unit, Trondheim fallback, offline until met_consent is enabled, no footer.
 onOpen(''); onFrameTick()
-assert(argv[1]=='pixel-weather' and argv[3]=='fjord' and argv[#argv-3]=='--hud-locale' and argv[#argv-2]=='en')
+assert(argv[1]=='pixel-weather' and argv[3]=='fjord' and argv[#argv-5]=='--temp-unit' and argv[#argv-4]=='c')
+assert(argv[#argv-3]=='--hud-locale' and argv[#argv-2]=='en')
 assert(argv[4]=='--lat' and argv[5]=='63.4305' and argv[6]=='--lon' and argv[7]=='10.3951' and argv[9]=='--offline')
 assert(find(tree,'pixelStream',nil))
 assert(#tree.children == 4 and not find(tree,'button','location'))
 
--- Motif setting selects bryggene or tjern, restarts on config change, and falls back to fjord on unknown values.
-cfg = {motif='bryggene'}
+-- Motif and temperature unit settings (only c or k; Fahrenheit is rejected back to c).
+cfg = {motif='bryggene', temp_unit='k'}
 onConfigChanged(); onFrameTick()
-assert(argv[3]=='bryggene')
-cfg = {motif='tjern'}
+assert(argv[3]=='bryggene' and argv[#argv-5]=='--temp-unit' and argv[#argv-4]=='k')
+cfg = {motif='tjern', temp_unit='f'}
 onConfigChanged(); onFrameTick()
-assert(argv[3]=='tjern')
+assert(argv[3]=='tjern' and argv[#argv-5]=='--temp-unit' and argv[#argv-4]=='c')
 cfg = {motif='invalid-scene'}
 onConfigChanged(); onFrameTick()
-assert(argv[3]=='fjord')
+assert(argv[3]=='fjord' and argv[#argv-4]=='c')
 cfg = {}
 
 -- IPC "location" opens Noctalia's plugin settings and closes the panel.
@@ -81,8 +93,8 @@ cfg = {location_name='Bergen', latitude='60.39', longitude='5.32', met_consent=t
 onConfigChanged(); onFrameTick()
 assert(argv[9]=='--met-user-agent' and argv[10]:find('https://') and argv[5]=='60.39' and argv[#argv]=='Bergen')
 disk[argv[2]..'.json']={source='met',version=1,state='fresh',weather={temperature_c=7,wind_mps=2,precipitation_mm_per_hour=0,forecast_at_unix=1}}
-update();assert(find(tree,'label','precipitation 0.0 mm/h'))
-assert(not find(tree,'label','Bergen') and not find(tree,'label','7°'))
+update();assert(find(tree,'label','7° · precipitation 0.0 mm/h'))
+assert(not find(tree,'label','Bergen'))
 
 local path, original = argv[2], argv
 local current = disk[path..'.json'].weather
@@ -120,14 +132,14 @@ before=reads;clock=clock+30;onFrameTick();assert(reads==before)
 local strip=tree.children[2]
 assert(strip.props.fill==theme.surface and tree.children[4].props.fill==theme.surface)
 assert(tree.children[3].props.fill==theme.divider and strip.children[2].children[2].props.fill==theme.raised)
-assert(find(strip,'label','temperature').color==theme.temperature and find(strip,'label','2.0 mm/h').color==theme.precipitation)
+assert(find(strip,'label','-3°').color==theme.temperature and find(strip,'label','2.0 mm/h').color==theme.precipitation)
 click('reset');assert(disk[path..'.hour']=='now')
 assert(find(tree,'label','0.0 mm/h') and argv==original)
 forecast(nil,{future},nil,{surface='invalid'});assert(find(tree,'label','pick_hour') and not find(tree,'label','now'))
 assert(tree.children[2].props.fill=='#162736' and tree.children[4].props.fill=='#162736')
 hourClick(10801);assert(disk[path..'.hour']=='10801')
 clock=clock+600;onFrameTick();assert(not ticks and find(tree,'label','pick_hour'))
-forecast(current,{current});assert(find(tree,'label','temperature') and not find(tree,'label','7.0 °C'))
+forecast(current,{current});assert(find(tree,'label','7°') and not find(tree,'label','7.0 °C'))
 
 -- Spring and autumn clock changes: do not shift midnight, fill in missing days, or render -0°.
 local realTime = os.time
@@ -173,14 +185,36 @@ local savedCache = disk['/data/last-status.json']
 assert(type(savedCache) == 'table' and savedCache.key == 'fjord:60.3900,5.3200')
 onOpen('')
 assert(tree.children[2].props.fill == theme.surface and tree.children[4].props.fill == theme.surface)
-assert(find(tree.children[2], 'label', 'temperature'))
+assert(find(tree.children[2], 'label', '7°'))
 assert(#tree.children[4].children == 2)
+-- Kelvin mode renders round(temp_c + 273.15) + "K" in hourly chart, 7-day row, and bar widget.
+local barState = {text = '', tooltip = '', glyph = ''}
+local barEnv = setmetatable({
+  barWidget = {
+    setGlyph = function(v) barState.glyph = v end,
+    setText = function(v) barState.text = v end,
+    setTooltip = function(v) barState.tooltip = v end,
+  },
+}, {__index = _G})
+assert(loadfile('pixel-weather/bar.luau', 't', barEnv))()
+assert(barState.glyph == 'cloud' and barState.text == '7°' and barState.tooltip == 'Bergen · 7°')
+cfg = {motif='fjord', temp_unit='k', location_name='Bergen', latitude='60.39', longitude='5.32', met_consent=true}
+onConfigChanged()
+barEnv.onConfigChanged()
+assert(argv[#argv-5] == '--temp-unit' and argv[#argv-4] == 'k')
+assert(find(tree.children[2], 'label', '280K'))
+assert(find(tree.children[4], 'label', '274K') and find(tree.children[4], 'label', '277K'))
+assert(barState.text == '280K' and barState.tooltip == 'Bergen · 280K')
+-- Fahrenheit in bar widget must also fall back to Celsius.
+cfg = {motif='fjord', temp_unit='f', location_name='Bergen', latitude='60.39', longitude='5.32', met_consent=true}
+barEnv.onConfigChanged()
+assert(barState.text == '7°')
 -- Switching motif must not reuse another motif's cached theme/status.
-cfg = {motif='bryggene', location_name='Bergen', latitude='60.39', longitude='5.32', met_consent=true}
+cfg = {motif='bryggene', temp_unit='c', location_name='Bergen', latitude='60.39', longitude='5.32', met_consent=true}
 onConfigChanged()
 assert(argv[3] == 'bryggene' and tree.children[2].props.fill == '#162736' and #tree.children[4].children == 0)
 onClose()
-cfg = {motif='fjord', location_name='Bergen', latitude='60.39', longitude='5.32', met_consent=true}
+cfg = {motif='fjord', temp_unit='c', location_name='Bergen', latitude='60.39', longitude='5.32', met_consent=true}
 onOpen('')
 -- Engine initially publishes state="loading" with empty arrays; cached forecast must stay visible
 -- and fast frame-tick polling must keep running until live data lands.
