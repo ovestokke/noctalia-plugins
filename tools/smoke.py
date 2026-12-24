@@ -67,14 +67,25 @@ def main() -> int:
     for field in ("id", "name", "version", "author", "license", "icon", "description", "plugin_api", "tags", "dependencies"):
         if weather_entry.get(field) != weather.get(field):
             fail(f"Pixel Weather catalog and manifest field differs: {field}")
-    if weather.get("dependencies") != ["pixel-weather", "xdg-open"] or (weather_dir / "bin").exists():
-        fail("Pixel Weather must use the separate engine and xdg-open on PATH")
+    weather_bin = weather_dir / "bin"
+    if weather_bin.exists():
+        if weather.get("dependencies") != ["sh", "uname", "xdg-open"]:
+            fail("Bundled Pixel Weather must depend on sh, uname and xdg-open")
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("sync_pw", ROOT / "tools/sync_pixel_weather_bundle.py")
+        sync_pw = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sync_pw)
+        sync_pw.verify_bundle(weather_bin, expected_version=weather["version"], use_readelf=False)
+    elif weather.get("dependencies") != ["pixel-weather", "xdg-open"]:
+        fail("Source-only Pixel Weather must depend on pixel-weather and xdg-open on PATH")
     for kind, entry_id in (("widget", "bar"), ("panel", "panel")):
         items = weather.get(kind, [])
         if len(items) != 1 or items[0].get("id") != entry_id or not (weather_dir / items[0].get("entry", "")).is_file():
             fail(f"missing Pixel Weather {kind} entry: {entry_id}")
     labels = json.loads((weather_dir / "translations/en.json").read_text(encoding="utf-8"))
     panel = (weather_dir / "panel.luau").read_text(encoding="utf-8")
+    if f'local UA = "PixelWeather/{weather["version"]} https://github.com/ovestokke/noctalia-plugins"' not in panel:
+        fail("Pixel Weather panel User-Agent version must match plugin.toml version")
     for key in re.findall(r'\btr\("([a-z_]+)"\)', panel):
         if not labels.get(key):
             fail(f"missing Pixel Weather translation: {key}")

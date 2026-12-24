@@ -14,7 +14,7 @@ if ! printf '%s' "$usage" | grep -q -- '--offline.*--fixture.*--met-user-agent' 
   exit 1
 fi
 mkdir -p "$plugin/bin" "$plugin/translations"
-sed -e 's/"pixel-weather", //' -e 's|ovestokke/pixel-weather"|ovestokke/pixel-weather-test"|'  -e 's/^name = "Pixel Weather"/name = "Pixel Weather (Rust test)"/' pixel-weather/plugin.toml > "$plugin/plugin.toml"
+sed -e 's/^dependencies = \[.*\]$/dependencies = ["xdg-open"]/' -e 's|ovestokke/pixel-weather"|ovestokke/pixel-weather-test"|'  -e 's/^name = "Pixel Weather"/name = "Pixel Weather (Rust test)"/' pixel-weather/plugin.toml > "$plugin/plugin.toml"
 sed 's|ovestokke/pixel-weather:panel|ovestokke/pixel-weather-test:panel|' pixel-weather/bar.luau > "$plugin/bar.luau"
 cp pixel-weather/panel.luau "$plugin/"
 cp pixel-weather/translations/en.json "$plugin/translations/"

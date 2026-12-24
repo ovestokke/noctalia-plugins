@@ -16,6 +16,9 @@ mkdir -p -- "$plugin/translations"
 for file in plugin.toml bar.luau panel.luau README.md thumbnail.webp translations/en.json; do
   cp -- "$src/$file" "$plugin/$file"
 done
+if [ -d "$src/bin" ]; then
+  cp -R -- "$src/bin" "$plugin/bin"
+fi
 awk '
   /^\[\[plugin\]\]/ { if (found) exit; entry = "" }
   { entry = entry $0 ORS }

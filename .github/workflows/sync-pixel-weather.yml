@@ -1,0 +1,181 @@
+name: Sync Pixel Weather engine
+
+on:
+  workflow_dispatch:
+    inputs:
+      engine_ref:
+        description: Tag, branch, or commit SHA in ovestokke/pixel-weather
+        required: false
+        default: main
+        type: string
+      target_branch:
+        description: Target branch in noctalia-plugins for the pull request
+        required: false
+        default: main
+        type: string
+  repository_dispatch:
+    types:
+      - pixel-weather-engine-updated
+
+concurrency:
+  group: sync-pixel-weather
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve engine ref
+    runs-on: ubuntu-24.04
+    outputs:
+      engine_ref: ${{ steps.resolve.outputs.engine_ref }}
+      engine_commit: ${{ steps.resolve.outputs.engine_commit }}
+      target_branch: ${{ steps.resolve.outputs.target_branch }}
+    steps:
+      - name: Resolve exact engine commit
+        id: resolve
+        env:
+          INPUT_ENGINE_REF: ${{ inputs.engine_ref || github.event.client_payload.engine_ref || 'main' }}
+          INPUT_TARGET_BRANCH: ${{ inputs.target_branch || github.event.client_payload.target_branch || 'main' }}
+        run: |
+          set -eu
+          engine_ref="$INPUT_ENGINE_REF"
+          target_branch="$INPUT_TARGET_BRANCH"
+          git init --quiet engine-ref
+          cd engine-ref
+          git fetch --quiet --depth=1 https://github.com/ovestokke/pixel-weather.git "$engine_ref"
+          engine_commit="$(git rev-parse FETCH_HEAD)"
+          printf 'engine_ref=%s\n' "$engine_ref" >> "$GITHUB_OUTPUT"
+          printf 'engine_commit=%s\n' "$engine_commit" >> "$GITHUB_OUTPUT"
+          printf 'target_branch=%s\n' "$target_branch" >> "$GITHUB_OUTPUT"
+          printf 'Resolved ovestokke/pixel-weather (%s) -> %s\n' "$engine_ref" "$engine_commit"
+
+  build:
+    name: Build Linux ${{ matrix.arch }}
+    needs: resolve
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    env:
+      RUSTUP_TOOLCHAIN: 1.88.0
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ovestokke/pixel-weather
+          ref: ${{ needs.resolve.outputs.engine_commit }}
+      - name: Install Rust and musl tools
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal --target "${{ matrix.arch }}-unknown-linux-musl"
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends musl-tools
+      - name: Build and verify static engine
+        run: |
+          set -eu
+          sh tools/build_linux_release.sh "${{ matrix.arch }}" "dist-${{ matrix.arch }}"
+          binary="dist-${{ matrix.arch }}/pixel-weather-linux-${{ matrix.arch }}"
+          version="$(cat "dist-${{ matrix.arch }}/VERSION")"
+          test "$("$binary" --version)" = "pixel-weather $version"
+          python3 tools/check_stream.py --binary "$binary" --seconds 2
+          cd "dist-${{ matrix.arch }}"
+          sha256sum VERSION LICENSE THIRD-PARTY-NOTICES.txt "pixel-weather-linux-${{ matrix.arch }}" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pixel-weather-linux-${{ matrix.arch }}
+          path: dist-${{ matrix.arch }}/
+          if-no-files-found: error
+
+  bundle-pr:
+    name: Update bundle and open PR
+    needs:
+      - resolve
+      - build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.target_branch }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: pixel-weather-linux-x86_64
+          path: /tmp/pixel-weather-parts/x86_64
+      - uses: actions/download-artifact@v8
+        with:
+          name: pixel-weather-linux-aarch64
+          path: /tmp/pixel-weather-parts/aarch64
+      - name: Sync pixel-weather/bin bundle
+        env:
+          ENGINE_REF: ${{ needs.resolve.outputs.engine_ref }}
+          ENGINE_COMMIT: ${{ needs.resolve.outputs.engine_commit }}
+        run: |
+          set -eu
+          python3 tools/sync_pixel_weather_bundle.py \
+            --x86-64 /tmp/pixel-weather-parts/x86_64 \
+            --aarch64 /tmp/pixel-weather-parts/aarch64 \
+            --source-repo ovestokke/pixel-weather \
+            --source-ref "$ENGINE_REF" \
+            --source-commit "$ENGINE_COMMIT"
+          version="$(cat pixel-weather/bin/VERSION)"
+          test "$(./pixel-weather/bin/pixel-weather --version)" = "pixel-weather $version"
+      - name: Validate plugin catalog and tests
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends lua5.4
+          python3 tools/sync_pixel_weather_bundle.py --check
+          python3 tools/smoke.py
+          python3 .github/workflows/validate-plugins.py
+          TZ=Europe/Oslo lua5.4 tools/test_pixel_weather.lua
+          python3 tools/test_pixel_weather_package.py
+      - name: Push sync branch and open pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ENGINE_REF: ${{ needs.resolve.outputs.engine_ref }}
+          ENGINE_COMMIT: ${{ needs.resolve.outputs.engine_commit }}
+          TARGET_BRANCH: ${{ needs.resolve.outputs.target_branch }}
+        run: |
+          set -eu
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "Pixel Weather bundle is already up to date."
+            exit 0
+          fi
+          version="$(cat pixel-weather/bin/VERSION)"
+          short_sha="$(printf '%s' "$ENGINE_COMMIT" | cut -c1-7)"
+          sync_branch="sync/pixel-weather"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$sync_branch"
+          git add catalog.toml pixel-weather
+          git commit -m "chore(pixel-weather): sync Linux engine $version ($short_sha)"
+          git push --force origin "HEAD:refs/heads/$sync_branch"
+
+          pr_title="chore(pixel-weather): sync Linux engine $version ($short_sha)"
+          body_file="/tmp/pixel-weather-pr.md"
+          {
+            printf 'Builds and bundles the static Linux (`x86_64` and `aarch64`) Pixel Weather engine directly in GitHub Actions so users can install `ovestokke/pixel-weather` through Noctalia without compiling Rust.\n\n'
+            printf -- '- **Engine repo:** `ovestokke/pixel-weather`\n'
+            printf -- '- **Engine ref:** `%s`\n' "$ENGINE_REF"
+            printf -- '- **Engine commit:** https://github.com/ovestokke/pixel-weather/commit/%s\n' "$ENGINE_COMMIT"
+            printf -- '- **Version:** `%s`\n\n' "$version"
+            printf '### Checksums (`pixel-weather/bin/SHA256SUMS`)\n\n```text\n'
+            cat pixel-weather/bin/SHA256SUMS
+            printf '```\n'
+          } > "$body_file"
+
+          existing="$(gh pr list --head "$sync_branch" --base "$TARGET_BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --title "$pr_title" --body-file "$body_file"
+          elif ! gh pr create --base "$TARGET_BRANCH" --head "$sync_branch" --title "$pr_title" --body-file "$body_file"; then
+            echo "::warning::Could not create PR automatically (enable 'Allow GitHub Actions to create and approve pull requests' in repository settings)."
+            echo "Open PR manually: https://github.com/${GITHUB_REPOSITORY}/compare/${TARGET_BRANCH}...${sync_branch}?expand=1"
+          fi

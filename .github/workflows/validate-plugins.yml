@@ -43,6 +43,10 @@ jobs:
           assert tomllib.loads((dest / 'catalog.toml').read_text()) == {'plugin': [entry]}
           PY
           if sh tools/stage_pixel_weather_source.sh "$dest"; then exit 1; fi
+          if [ -d pixel-weather/bin ]; then
+            python3 tools/sync_pixel_weather_bundle.py --check
+            test "$(./pixel-weather/bin/pixel-weather --version)" = "pixel-weather $(cat pixel-weather/bin/VERSION)"
+          fi
           python3 tools/test_pixel_weather_package.py
 
       - name: Set up Go for Nodus development checks

@@ -11,56 +11,42 @@ Watch the light and weather change over a pixel-art fjord. Select an hour to see
 
 ## Requirements
 
-- Noctalia with plugin API 59 (tested on 5.8.0, Linux x86_64).
-- `pixel-weather` 0.1.0, the separate Rust engine. Building it requires Rust 1.88 or newer, Cargo, Git and a C toolchain.
-- `xdg-open` from xdg-utils to open the terms and attribution links.
+- Noctalia with plugin API 59 (Linux `x86_64` or `aarch64`).
+- The static Linux `pixel-weather` engine from [`ovestokke/pixel-weather`](https://github.com/ovestokke/pixel-weather) is built in GitHub Actions and bundled in `pixel-weather/bin/` on the `main` branch. No Rust toolchain, local compilation, or separate download is needed.
+- `sh`, `uname`, and `xdg-open` (from xdg-utils) to select the bundled engine and open the terms and attribution links.
 
 ## Install
 
-### 1. Install the engine
-
-The plugin does not download or update executables. Install the matching engine from the `v0.1.0` tag:
-
-```sh
-cargo install --locked --git https://github.com/ovestokke/pixel-weather \
-  --tag v0.1.0 --root "$HOME/.local" pixel-weather
-command -v pixel-weather
-pixel-weather --version
-```
-
-Check that the commands report `$HOME/.local/bin/pixel-weather` and `pixel-weather 0.1.0`. Noctalia must also have `$HOME/.local/bin` on its `PATH`. If you change your desktop session's `PATH`, sign out and back in before enabling the plugin. If you already have the matching engine source, you can instead run `cargo install --locked --path . --root "$HOME/.local"` from that checkout.
-
-### 2. Create a Pixel Weather source
-
-Pixel Weather 0.1.0 is on the `pixel-weather-v0.1.0` branch, not `main`. Check existing sources first:
+Check existing plugin sources first if you previously installed an older Pixel Weather prototype:
 
 ```sh
 noctalia msg plugins source list
 ```
 
-**Stop if another source provides `ovestokke/pixel-weather`.** The Python prototype uses the same ID. Do not register a second copy or overwrite the prototype's directory.
+If another source already provides `ovestokke/pixel-weather`, disable and remove that source first so Noctalia does not see duplicate plugin IDs.
 
-Clone the branch, then copy just Pixel Weather into a new directory. The staging script creates a one-plugin catalog, refuses to overwrite an existing destination and runs Noctalia's linter if available. It does not install the engine or register a source. Your existing Memos and Nodus sources can stay in place.
+Add this repository as a Noctalia Git source and enable Pixel Weather:
 
 ```sh
-checkout="$HOME/.local/share/noctalia-plugins-pixel-weather-v0.1.0"
-dest="$HOME/.local/share/pixel-weather-v010"
-git clone --branch pixel-weather-v0.1.0 --single-branch \
-  https://github.com/ovestokke/noctalia-plugins "$checkout" &&
-sh "$checkout/tools/stage_pixel_weather_source.sh" "$dest" &&
-noctalia msg plugins source add pixel-weather-v010 path "$dest"
+noctalia msg plugins source add ovestokke git \
+  https://github.com/ovestokke/noctalia-plugins
+noctalia msg plugins enable ovestokke/pixel-weather
 ```
 
-### 3. Enable and test
-
-Keep the staged directory in place. Once the catalog is available, enable Pixel Weather and check the sample forecast:
+If you already have the `ovestokke` source registered, update it instead of adding it again:
 
 ```sh
+noctalia msg plugins update ovestokke
 noctalia msg plugins enable ovestokke/pixel-weather
+```
+
+Test the offline sample forecast before configuring a location:
+
+```sh
 noctalia msg panel-open ovestokke/pixel-weather:panel fixture
 ```
 
-Close the sample panel before opening the normal forecast. If the engine is missing, check the version and the `PATH` inherited by Noctalia.
+Close the sample panel before opening the normal forecast.
 
 ## Usage
 
@@ -87,38 +73,41 @@ noctalia msg panel-open ovestokke/pixel-weather:panel fixture
 
 ## Update and uninstall
 
-Noctalia reads a copy, not the Git checkout. To prepare an update without changing the running plugin:
+Noctalia updates Git sources automatically when plugin auto-updates are enabled. To update manually:
 
 ```sh
-checkout="$HOME/.local/share/noctalia-plugins-pixel-weather-v0.1.0"
-dest="$HOME/.local/share/pixel-weather-v010"
-git -C "$checkout" pull --ff-only &&
-sh "$checkout/tools/stage_pixel_weather_source.sh" "$dest.new"
+noctalia msg plugins update ovestokke
 ```
 
-After staging succeeds, close the panel and disable the plugin. Rename `pixel-weather-v010` to an unused backup name, then rename `pixel-weather-v010.new` to `pixel-weather-v010` in the same directory. Run `noctalia msg plugins update pixel-weather-v010` and enable the plugin again. The engine is installed separately; check the required version before updating it.
-
-To uninstall, remove the widget from your bar if you added it, close the panel and disable the plugin:
+To uninstall, remove the optional bar widget, close the panel, and disable Pixel Weather:
 
 ```sh
 noctalia msg plugins disable ovestokke/pixel-weather
 ```
 
-Run `noctalia msg plugins source remove pixel-weather-v010`. You can then delete the staged directory and the separate clone if they contain no local work. Leave unrelated sources in place.
-
-If you installed the engine with the command above and no other application needs it, run:
+If you do not use any other plugins from this catalog, you can also remove the source:
 
 ```sh
-cargo uninstall --root "$HOME/.local" pixel-weather
+noctalia msg plugins source remove ovestokke
 ```
 
-These steps do not target saved location or forecast cache files. See below for their locations.
+These steps do not delete saved location or forecast cache files. See below for their locations.
 
 ## Notes
 
 - The first location suggestion comes from Noctalia's local settings or location cache, with Trondheim as a fallback. The plugin stores the name, coordinates and forecast consent in `place.json` in its data directory.
 - **Search** sends the place name to `https://api.noctalia.dev/geocode`. **Suggest via IP** asks `https://api.noctalia.dev/geolocate` to estimate your location from your IP address. Neither runs automatically. Offline mode disables both and prevents new forecast requests.
 - With consent, the engine sends coordinates truncated to four decimal places to `api.met.no` for Locationforecast and caches responses under `$XDG_CACHE_HOME/pixel-weather` (default `~/.cache/pixel-weather`). Disabling forecasts does not erase existing cache files.
-- Noctalia launches `pixel-weather` with the location as command-line arguments. The engine sends frames to the native pixel stream and exchanges status and hour selections via temporary files beside its socket in `$XDG_RUNTIME_DIR`. Closing the panel disconnects the stream and stops rendering. The bar widget runs no engine of its own.
+- Noctalia launches the bundled engine (`pixel-weather/bin/pixel-weather`) with the location as command-line arguments. The engine sends frames to the native pixel stream and exchanges status and hour selections via temporary files beside its socket in `$XDG_RUNTIME_DIR`. Closing the panel disconnects the stream and stops rendering. The bar widget runs no engine of its own.
+
+## Engine pipeline and local development
+
+The bundled Linux binaries (`x86_64` and `aarch64`) are built directly in GitHub Actions by [`.github/workflows/sync-pixel-weather.yml`](../.github/workflows/sync-pixel-weather.yml):
+
+1. Open **Actions → Sync Pixel Weather engine → Run workflow** (or run `gh workflow run sync-pixel-weather.yml -f engine_ref=main`).
+2. GitHub builds static musl binaries from [`ovestokke/pixel-weather`](https://github.com/ovestokke/pixel-weather) on native `x86_64` and `aarch64` runners, runs the engine stream check, updates `pixel-weather/bin/` with `SHA256SUMS` and `SOURCE`, validates the catalog and Lua/Python tests, and opens a pull request against `main`.
+3. Merge the pull request to publish the update to all Noctalia users.
+
+For local plugin development without a synced `pixel-weather/bin/` directory, `panel.luau` falls back to `pixel-weather` on Noctalia's `PATH`.
 
 Forecast data: [MET Norway](https://www.met.no/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Pixel Weather rounds values and summarizes forecast samples. See the [MET API terms](https://api.met.no/doc/TermsOfService).

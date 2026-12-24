@@ -13,7 +13,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 RESOURCES = ROOT / 'tools/pixel-weather'
-ENGINE = '0.1.0'
+ENGINE = tomllib.loads((ROOT / 'pixel-weather/plugin.toml').read_text(encoding='utf-8'))['version']
 MACHINES = {'x86_64': 62, 'aarch64': 183}
 
 
@@ -49,6 +49,8 @@ def build(args, source):
     subprocess.run(['sh', ROOT / 'tools/stage_pixel_weather_source.sh', source], check=True, stdout=subprocess.DEVNULL)
     plugin = source / 'pixel-weather'
     bin_dir = plugin / 'bin'
+    if bin_dir.exists():
+        shutil.rmtree(bin_dir)
     bin_dir.mkdir()
 
     def copy_asset(name, dest):
@@ -81,10 +83,13 @@ def build(args, source):
     deps = ['sh', 'uname', 'xdg-open'] if universal else ['xdg-open']
     for path in (source / 'catalog.toml', plugin / 'plugin.toml'):
         text = path.read_text()
-        old = 'dependencies = ["pixel-weather", "xdg-open"]'
-        if text.count(old) != 1:
+        replacement = 'dependencies = ["' + '", "'.join(deps) + '"]'
+        for old in ('dependencies = ["pixel-weather", "xdg-open"]', 'dependencies = ["sh", "uname", "xdg-open"]'):
+            if text.count(old) == 1:
+                path.write_text(text.replace(old, replacement))
+                break
+        else:
             raise SystemExit(f'Unexpected source dependencies in {path.name}')
-        path.write_text(text.replace(old, 'dependencies = ["' + '", "'.join(deps) + '"]'))
     catalog = tomllib.loads((source / 'catalog.toml').read_text())['plugin']
     manifest = tomllib.loads((plugin / 'plugin.toml').read_text())
     if len(catalog) != 1 or any(manifest.get(k) != v for k, v in catalog[0].items() if k != 'deprecated'):
@@ -94,7 +99,8 @@ def build(args, source):
     if not universal:
         standalone = standalone.replace('The universal package uses `sh` and `uname` to select the x86_64 or ARM64 engine.', f'This package includes the Linux {args.arch} engine.')
     body = replace_section(readme.read_text(), '## Requirements', '## Usage', standalone)
-    body = replace_section(body, '## Update and uninstall\n\nNoctalia reads', '## Notes', '')
+    if '## Update and uninstall\n' in body and '## Notes' in body:
+        body = replace_section(body, '## Update and uninstall', '## Notes', '')
     body = body.replace('Noctalia launches `pixel-weather` with the location as command-line arguments.', 'Noctalia launches the included engine with the location as command-line arguments.')
     readme.write_text(body)
     if shutil.which('noctalia'):
