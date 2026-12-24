@@ -16,6 +16,13 @@ on:
   repository_dispatch:
     types:
       - pixel-weather-engine-updated
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/sync-pixel-weather.yml'
+      - 'tools/sync_pixel_weather_bundle.py'
+      - 'tools/pixel-weather/launcher.sh'
 
 concurrency:
   group: sync-pixel-weather
