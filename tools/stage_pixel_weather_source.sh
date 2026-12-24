@@ -19,6 +19,9 @@ done
 if [ -d "$src/bin" ]; then
   cp -R -- "$src/bin" "$plugin/bin"
 fi
+if [ -d "$src/previews" ]; then
+  cp -R -- "$src/previews" "$plugin/previews"
+fi
 awk '
   /^\[\[plugin\]\]/ { if (found) exit; entry = "" }
   { entry = entry $0 ORS }

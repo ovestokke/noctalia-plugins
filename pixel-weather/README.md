@@ -6,7 +6,7 @@ Choose between three scenes — **Fjord** (with sailboat and kayaker), **Bryggen
 
 | Fjord | Bryggene | Tjern |
 | --- | --- | --- |
-| ![Fjord animated preview](../docs/pixel-weather/fjord.gif) | ![Bryggene animated preview](../docs/pixel-weather/bryggene.gif) | ![Tjern animated preview](../docs/pixel-weather/tjern.gif) |
+| ![Fjord animated preview](previews/fjord.gif) | ![Bryggene animated preview](previews/bryggene.gif) | ![Tjern animated preview](previews/tjern.gif) |
 
 ## Plugin
 
@@ -65,11 +65,11 @@ Full-panel previews (scene, hourly chart, and seven-day forecast) captured from 
 
 | Fjord (day) | Bryggene (day) | Tjern (day) |
 | --- | --- | --- |
-| ![Fjord daytime](../docs/pixel-weather/fjord.png) | ![Bryggene daytime](../docs/pixel-weather/bryggene.png) | ![Tjern daytime](../docs/pixel-weather/tjern.png) |
+| ![Fjord daytime](previews/fjord.png) | ![Bryggene daytime](previews/bryggene.png) | ![Tjern daytime](previews/tjern.png) |
 
 | Bryggene (night snow) | Fjord (Kelvin) |
 | --- | --- |
-| ![Bryggene night snow](../docs/pixel-weather/bryggene-snow.png) | ![Fjord in Kelvin](../docs/pixel-weather/fjord-kelvin.png) |
+| ![Bryggene night snow](previews/bryggene-snow.png) | ![Fjord in Kelvin](previews/fjord-kelvin.png) |
 
 ## Settings
 

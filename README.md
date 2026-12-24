@@ -14,11 +14,11 @@ Noctalia v5 plugins maintained by Ove Stokke.
 
 | Fjord | Bryggene | Tjern |
 | --- | --- | --- |
-| ![Fjord animated preview](docs/pixel-weather/fjord.gif) | ![Bryggene animated preview](docs/pixel-weather/bryggene.gif) | ![Tjern animated preview](docs/pixel-weather/tjern.gif) |
+| ![Fjord animated preview](pixel-weather/previews/fjord.gif) | ![Bryggene animated preview](pixel-weather/previews/bryggene.gif) | ![Tjern animated preview](pixel-weather/previews/tjern.gif) |
 
 | Bryggene (night snow) | Fjord (Kelvin) |
 | --- | --- |
-| ![Bryggene night snow](docs/pixel-weather/bryggene-snow.png) | ![Fjord in Kelvin](docs/pixel-weather/fjord-kelvin.png) |
+| ![Bryggene night snow](pixel-weather/previews/bryggene-snow.png) | ![Fjord in Kelvin](pixel-weather/previews/fjord-kelvin.png) |
 
 ## Install
 
