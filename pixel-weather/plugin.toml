@@ -1,6 +1,6 @@
 id = "ovestokke/pixel-weather"
 name = "Pixel Weather"
-version = "0.3.0"
+version = "0.4.0"
 plugin_api = 59
 author = "ovestokke"
 license = "MIT"
@@ -19,6 +19,7 @@ options = [
   { value = "fjord", label_key = "settings.motif.options.fjord" },
   { value = "bryggene", label_key = "settings.motif.options.bryggene" },
   { value = "tjern", label_key = "settings.motif.options.tjern" },
+  { value = "munkegata", label_key = "settings.motif.options.munkegata" },
 ]
 
 [[setting]]

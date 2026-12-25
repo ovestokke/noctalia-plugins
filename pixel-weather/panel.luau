@@ -1,8 +1,8 @@
 --!nonstrict
 -- Rust draws the scene and pixel HUD. Noctalia owns settings, location and time selection.
-local UA = "PixelWeather/0.3.0 (https://github.com/ovestokke/noctalia-plugins)"
+local UA = "PixelWeather/0.4.0 (https://github.com/ovestokke/noctalia-plugins)"
 local tr = noctalia.tr
-local MOTIFS = {fjord = true, bryggene = true, tjern = true}
+local MOTIFS = {fjord = true, bryggene = true, tjern = true, munkegata = true}
 local TEMP_UNITS = {c = true, k = true}
 local place, activeMotif, activeTempUnit, socketPath, source, status, deadline, ready
 local generation, errorText = 0, nil
