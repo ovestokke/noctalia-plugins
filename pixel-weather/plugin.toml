@@ -1,6 +1,6 @@
 id = "ovestokke/pixel-weather"
 name = "Pixel Weather"
-version = "0.5.0"
+version = "0.5.1"
 plugin_api = 59
 author = "ovestokke"
 license = "MIT"

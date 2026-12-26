@@ -27,7 +27,7 @@ dependencies = []
 [[plugin]]
 id = "ovestokke/pixel-weather"
 name = "Pixel Weather"
-version = "0.5.0"
+version = "0.5.1"
 author = "ovestokke"
 license = "MIT"
 icon = "cloud"
