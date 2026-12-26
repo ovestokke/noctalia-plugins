@@ -69,6 +69,9 @@ assert(argv[3]=='tjern' and argv[#argv-5]=='--temp-unit' and argv[#argv-4]=='c')
 cfg = {motif='munkegata'}
 onConfigChanged(); onFrameTick()
 assert(argv[3]=='munkegata')
+cfg = {motif='new_york'}
+onConfigChanged(); onFrameTick()
+assert(argv[3]=='new_york')
 cfg = {motif='invalid-scene'}
 onConfigChanged(); onFrameTick()
 assert(argv[3]=='fjord' and argv[#argv-4]=='c')

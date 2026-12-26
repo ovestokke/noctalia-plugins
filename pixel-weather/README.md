@@ -2,11 +2,11 @@
 
 Pixel-art weather panel for Noctalia, with sun and moon lighting for your coordinates and optional forecasts from [MET Norway](https://www.met.no/).
 
-Four Norwegian scenes are included: Fjord (sailboat and kayaker), Bryggene (Trondheim wharves, Gamle Bybro with walkers, birds, and chimney smoke at 6 °C or below), Tjern (forest tarn with ducks during the day), and Munkegata (Trondheim’s Torvet with pedestrians, streetlights and reflections in puddles). At −4 °C or below, the water freezes: ice covers the fjord, skaters appear on Nidelva, and a roe deer stands on the tarn. From 20 December to 4 January, Christmas lights appear in each scene.
+Five scenes are included: Fjord (sailboat and kayaker), Bryggene (Trondheim wharves, Gamle Bybro with walkers, birds, and chimney smoke at 6 °C or below), Tjern (forest tarn with ducks during the day), Munkegata (Trondheim’s Torvet with pedestrians, streetlights and reflections in puddles), and New York (a brick Manhattan side street framing the Empire State Building). At −4 °C or below, the water freezes: ice covers the fjord, skaters appear on Nidelva, and a roe deer stands on the tarn. From 20 December to 4 January, Christmas lights appear in each scene.
 
-| Fjord | Bryggene | Tjern | Munkegata |
-| --- | --- | --- | --- |
-| ![Fjord animated preview](previews/fjord.gif) | ![Bryggene animated preview](previews/bryggene.gif) | ![Tjern animated preview](previews/tjern.gif) | ![Munkegata at night in the rain](previews/munkegata.gif) |
+| Fjord | Bryggene | Tjern | Munkegata | New York |
+| --- | --- | --- | --- | --- |
+| ![Fjord animated preview](previews/fjord.gif) | ![Bryggene animated preview](previews/bryggene.gif) | ![Tjern animated preview](previews/tjern.gif) | ![Munkegata at night in the rain](previews/munkegata.gif) | ![New York animated preview](previews/new_york.gif) |
 
 ## Plugin
 
@@ -64,9 +64,9 @@ The scene shows the place name, current temperature, and wind speed and directio
 
 ## Previews
 
-| Fjord (day) | Bryggene (day) | Tjern (day) |
-| --- | --- | --- |
-| ![Fjord daytime](previews/fjord.png) | ![Bryggene daytime](previews/bryggene.png) | ![Tjern daytime](previews/tjern.png) |
+| Fjord (day) | Bryggene (day) | Tjern (day) | New York |
+| --- | --- | --- | --- |
+| ![Fjord daytime](previews/fjord.png) | ![Bryggene daytime](previews/bryggene.png) | ![Tjern daytime](previews/tjern.png) | ![New York](previews/new_york.png) |
 
 | Bryggene (night snow) | Fjord (Kelvin) |
 | --- | --- |
@@ -78,7 +78,7 @@ All options live under Settings → Plugins → Pixel Weather:
 
 | Setting | Key | Details |
 | --- | --- | --- |
-| Scene motif | `motif` | `fjord` (default), `bryggene`, `tjern`, or `munkegata`. Changing this setting restarts the scene. |
+| Scene motif | `motif` | `fjord` (default), `bryggene`, `tjern`, `munkegata`, or `new_york`. Changing this setting restarts the scene. |
 | Temperature unit | `temp_unit` | `c` for Celsius (default) or `k` for Kelvin. Used in the scene, bar widget, hourly chart, and seven-day row. |
 | Place name | `location_name` | Optional label shown in the scene. |
 | Latitude and longitude | `latitude`, `longitude` | Decimal coordinates such as `63.4305` and `10.3951`. Leave both blank to follow Noctalia's location setting, with Trondheim as fallback. |

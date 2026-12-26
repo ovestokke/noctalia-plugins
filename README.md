@@ -6,13 +6,13 @@ Noctalia v5 plugins by Ove Stokke.
 
 | Plugin | What it does |
 | --- | --- |
-| [`ovestokke/pixel-weather`](pixel-weather/) | Pixel-art weather scenes (Fjord, Bryggene, Tjern, Munkegata) with hourly and seven-day MET Norway forecasts. Bundles static Linux binaries for `x86_64` and `aarch64`. |
+| [`ovestokke/pixel-weather`](pixel-weather/) | Pixel-art weather scenes (Fjord, Bryggene, Tjern, Munkegata, New York) with hourly and seven-day MET Norway forecasts. Bundles static Linux binaries for `x86_64` and `aarch64`. |
 | [`ovestokke/memos`](memos/) | Capture private Memos notes, browse recent notes, and get synchronized reminders. |
 | [`ovestokke/nodus`](nodus/) | Experimental Linux client for Nodus notes and checklists, with a bundled helper for `x86_64` and `aarch64`. |
 
-| Fjord | Bryggene | Tjern | Munkegata |
-| --- | --- | --- | --- |
-| ![Fjord animated preview](pixel-weather/previews/fjord.gif) | ![Bryggene animated preview](pixel-weather/previews/bryggene.gif) | ![Tjern animated preview](pixel-weather/previews/tjern.gif) | ![Munkegata at night in the rain](pixel-weather/previews/munkegata.gif) |
+| Fjord | Bryggene | Tjern | Munkegata | New York |
+| --- | --- | --- | --- | --- |
+| ![Fjord animated preview](pixel-weather/previews/fjord.gif) | ![Bryggene animated preview](pixel-weather/previews/bryggene.gif) | ![Tjern animated preview](pixel-weather/previews/tjern.gif) | ![Munkegata at night in the rain](pixel-weather/previews/munkegata.gif) | ![New York animated preview](pixel-weather/previews/new_york.gif) |
 
 | Bryggene (night snow) | Fjord (Kelvin) |
 | --- | --- |

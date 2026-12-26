@@ -1,13 +1,13 @@
 id = "ovestokke/pixel-weather"
 name = "Pixel Weather"
-version = "0.4.0"
+version = "0.5.0"
 plugin_api = 59
 author = "ovestokke"
 license = "MIT"
 dependencies = ["sh", "uname", "xdg-open"]
 tags = ["bar", "panel", "animation", "utility"]
 icon = "cloud"
-description = "Explore hourly and seven-day forecasts from MET Norway in animated pixel-art Norwegian scenes."
+description = "Explore hourly and seven-day forecasts from MET Norway in animated pixel-art scenes."
 
 [[setting]]
 key = "motif"
@@ -20,6 +20,7 @@ options = [
   { value = "bryggene", label_key = "settings.motif.options.bryggene" },
   { value = "tjern", label_key = "settings.motif.options.tjern" },
   { value = "munkegata", label_key = "settings.motif.options.munkegata" },
+  { value = "new_york", label_key = "settings.motif.options.new_york" },
 ]
 
 [[setting]]

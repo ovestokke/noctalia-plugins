@@ -27,11 +27,11 @@ dependencies = []
 [[plugin]]
 id = "ovestokke/pixel-weather"
 name = "Pixel Weather"
-version = "0.4.0"
+version = "0.5.0"
 author = "ovestokke"
 license = "MIT"
 icon = "cloud"
-description = "Explore hourly and seven-day forecasts from MET Norway in animated pixel-art Norwegian scenes."
+description = "Explore hourly and seven-day forecasts from MET Norway in animated pixel-art scenes."
 deprecated = false
 plugin_api = 59
 tags = ["bar", "panel", "animation", "utility"]
